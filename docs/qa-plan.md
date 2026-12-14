@@ -36,7 +36,7 @@ Result: **Pass**, **Fail** or **Not run**. For manual tests add the date, your n
 | ID | Req | Steps | Expected | Actual | Result | Date / tester / evidence |
 |---|---|---|---|---|---|---|
 | M01 | R01 | Register a new student | Account is created and the home page opens | | Not run | |
-| M02 | R01 | Register again with the same email and a wrong password | Clear message; no second account | | Not run | |
+| M02 | R01 | Register again with the same email and a wrong password | Clear message; no second account | Sign-up rejected (422), not signed in. Message: "Email or password is incorrect. New here? Please register first." The wording is confusing, see D07 | Pass, with D07 | 14 Dec 2026 / Looi Yu Xiang / screenshot to be attached to PR 66 |
 | M03 | R02 | Sign in as a student, then as an admin | Student sees the student app only; admin sees the dashboard | | Not run | |
 | M04 | R04 | Open the calendar, then turn the network off | Error appears and Add to cart is disabled | Chrome set to Offline: "Availability could not be loaded. Please retry." shown, both courts Unavailable, Add to cart disabled | Pass | 14 Dec 2026 / Looi Yu Xiang / screenshots to be attached to PR 64 |
 | M05 | R04 | Turn the network back on without refreshing | Courts load again within about 10 seconds | Error cleared, both courts Available again, and Court 01 could be added to the order | Pass | 14 Dec 2026 / Looi Yu Xiang / screenshots to be attached to PR 64 |
@@ -72,7 +72,8 @@ Result: **Pass**, **Fail** or **Not run**. For manual tests add the date, your n
 |---|---|---|---|---|---|
 | D01 | High | If payment is confirmed while the student cancels, the paid booking loses its sessions | Paid sessions are kept | Code review | Fixed, not merged. Automated retest passed; manual retest pending |
 | D02 | High | If availability cannot be loaded, every court looks available | An error, with booking disabled | Code review | Fixed, not merged. Automated and manual retests (M04, M05) passed on 14 Dec 2026 |
-| D03 | Medium | The original sign-up error is discarded, so failures cannot be diagnosed | Error type and code are logged, without personal details | Code review | Fixed, not merged. Automated retest passed |
+| D03 | Medium | The original sign-up error is discarded, so failures cannot be diagnosed | Error type and code are logged, without personal details | Code review | Fixed, not merged. Automated retest passed. In M02 the console showed only the error code and status |
 | D04 | Medium | No daily limit on the server, although the rules say 2 hours per day | Depends on KRP's answer to Q01 | Code review | Open, waiting for Q01 |
 | D05 | Low | The calendar refreshes every 3 seconds and drops the previous request. If every reply takes longer than 3 seconds, it may never update | Slow replies are still shown | Code review, not reproduced | Open |
 | D06 | Low | The order bar shows "1 items" when there is one session | "1 item" | Manual test M05 | Open |
+| D07 | Low | Registering with an email that already has an account, and a wrong password, says "New here? Please register first." although the user is already registering | A message that the account exists and to sign in instead | Manual test M02 | Open |
