@@ -1,4 +1,5 @@
 const { acquireBillClaim, finishBillClaim, markBillUncertain } = require('./payment_bill_guard');
+const { cancelPendingBooking } = require('./cancel_booking');
 require('dotenv').config();
 const crypto = require('crypto');
 const express = require('express');
@@ -298,7 +299,8 @@ app.post('/api/cancel-payment/:bookingId', async (req, res) => {
         if (booking.status === 'confirmed') {
             return res.status(409).json({ error: 'This booking is already paid and confirmed.' });
         }
-        if (booking.status !== 'pending_payment') {
+        // 'cancelled' continues so a retry can finish an interrupted release.
+        if (booking.status !== 'pending_payment' && booking.status !== 'cancelled') {
             return res.status(200).json({ cancelled: true, status: booking.status });
         }
 
@@ -334,9 +336,17 @@ app.post('/api/cancel-payment/:bookingId', async (req, res) => {
                     if (result === 'confirmed' || result === 'confirmed_late') {
                         sendConfirmationEmailForBill(bill.id);
                     }
+                    if (['confirmed', 'confirmed_late', 'already_paid'].includes(result)
+                        && booking.status === 'pending_payment') {
+                        return res.status(409).json({
+                            error: 'Payment was already completed on Billplz. Your booking is confirmed!',
+                            bookingStatus: 'confirmed',
+                        });
+                    }
                     return res.status(409).json({
-                        error: 'Payment was already completed on Billplz. Your booking is confirmed!',
-                        bookingStatus: 'confirmed',
+                        error: result === 'refund_required'
+                            ? 'Payment was received but the booking could not be kept. A refund has been opened.'
+                            : 'Payment was received but needs checking. Please contact KRP.',
                     });
                 }
                 if (bill.state === 'due') {
@@ -348,30 +358,17 @@ app.post('/api/cancel-payment/:bookingId', async (req, res) => {
             }
         }
 
-        const nowIso = new Date().toISOString();
-
-        const { error: updateBookingError } = await supabase
-            .from('bookings')
-            .update({ status: 'cancelled', updated_at: nowIso })
-            .eq('id', booking.id)
-            .eq('user_id', user.id)
-            .eq('status', 'pending_payment');
-
-        if (updateBookingError) {
-            console.error('❌ [CANCEL BOOKING ERROR]:', updateBookingError.message);
-            return res.status(500).json({ error: 'Could not cancel booking' });
+        // Payment may have been confirmed since we read the booking above.
+        const finalStatus = await cancelPendingBooking(supabase, booking.id, user.id);
+        if (finalStatus === 'confirmed') {
+            return res.status(409).json({
+                error: 'Payment was completed while cancelling. Your booking is confirmed!',
+                bookingStatus: 'confirmed',
+            });
         }
-
-        await supabase
-            .from('booking_items')
-            .update({ status: 'cancelled' })
-            .eq('booking_id', booking.id);
-
-        await supabase
-            .from('payments')
-            .update({ status: 'cancelled' })
-            .eq('booking_id', booking.id)
-            .eq('status', 'pending');
+        if (finalStatus !== 'cancelled') {
+            return res.status(200).json({ cancelled: true, status: finalStatus });
+        }
 
         console.log(`🚫 Student ${user.id} cancelled pending booking ${booking.booking_reference} (${booking.id}).`);
         return res.status(200).json({ cancelled: true, status: 'cancelled' });

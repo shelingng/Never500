@@ -145,6 +145,13 @@ Database logic is in `database/confirm_payment.sql` (run it in the Supabase SQL 
 
 The unique index on active `booking_items` guarantees a late payment can never take a session another user holds.
 
+## Cancelling an unpaid booking
+
+`POST /api/cancel-payment/:bookingId` uses `cancel_booking.js`. It releases the sessions only if this request
+actually changed the booking from `pending_payment` to `cancelled`. If a payment is confirmed at the same moment,
+the booking and its sessions stay confirmed and the student is told so. Repeating a cancel finishes a release that
+failed part-way. Tests: `npm test` (no network or keys needed).
+
 ### Limitations
 - Refunds are opened automatically but paid back manually by an admin (no Billplz refund API).
 - The job only checks bills from the last 2 days, and only while the backend is running.
