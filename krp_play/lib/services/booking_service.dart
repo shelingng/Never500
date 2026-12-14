@@ -27,7 +27,11 @@ class PaymentException implements Exception {
 }
 
 class BookingService {
-  SupabaseClient get _supabase => Supabase.instance.client;
+  /// Tests pass their own [client]; the app uses the shared one.
+  BookingService({SupabaseClient? client}) : _client = client;
+
+  final SupabaseClient? _client;
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
 
   static const String reportBucket = 'report-attachments';
 
@@ -450,20 +454,20 @@ class BookingService {
       }
     }
 
-    try {
-      final response = await _supabase.rpc(
-        'slot_availability',
-        params: {'p_date': dateStr},
+    // SCRUM-14: let a failure reach the calendar. Hiding it would return an
+    // empty list, which looks the same as "every session is available".
+    final response = await _supabase.rpc(
+      'slot_availability',
+      params: {'p_date': dateStr},
+    );
+    for (final r in (response as List)) {
+      final map = JsonMap.from(r as Map);
+      addOrUpgrade(
+        (map['facility_name'] ?? '').toString(),
+        (map['start_time'] ?? '').toString(),
+        (map['status'] ?? '').toString(),
       );
-      for (final r in (response as List)) {
-        final map = JsonMap.from(r as Map);
-        addOrUpgrade(
-          (map['facility_name'] ?? '').toString(),
-          (map['start_time'] ?? '').toString(),
-          (map['status'] ?? '').toString(),
-        );
-      }
-    } catch (_) {}
+    }
 
     try {
       final bookingRows = await _supabase
