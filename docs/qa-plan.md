@@ -35,7 +35,7 @@ Result: **Pass**, **Fail** or **Not run**. For manual tests add the date, your n
 
 | ID | Req | Steps | Expected | Actual | Result | Date / tester / evidence |
 |---|---|---|---|---|---|---|
-| M01 | R01 | Register a new student | Account is created and the home page opens | | Not run | |
+| M01 | R01 | Register a new student | Account is created and the home page opens | Account created, home page opened, and Profile showed the details entered. No crash seen. Letters were accepted as a phone number, see D08 | Pass, with D08 | 14 Dec 2026 / Looi Yu Xiang / screenshots to be attached to PR 66 |
 | M02 | R01 | Register again with the same email and a wrong password | Clear message; no second account | Sign-up rejected (422), not signed in. Message: "Email or password is incorrect. New here? Please register first." The wording is confusing, see D07 | Pass, with D07 | 14 Dec 2026 / Looi Yu Xiang / screenshot to be attached to PR 66 |
 | M03 | R02 | Sign in as a student, then as an admin | Student sees the student app only; admin sees the dashboard | | Not run | |
 | M04 | R04 | Open the calendar, then turn the network off | Error appears and Add to cart is disabled | Chrome set to Offline: "Availability could not be loaded. Please retry." shown, both courts Unavailable, Add to cart disabled | Pass | 14 Dec 2026 / Looi Yu Xiang / screenshots to be attached to PR 64 |
@@ -77,3 +77,4 @@ Result: **Pass**, **Fail** or **Not run**. For manual tests add the date, your n
 | D05 | Low | The calendar refreshes every 3 seconds and drops the previous request. If every reply takes longer than 3 seconds, it may never update | Slow replies are still shown | Code review, not reproduced | Open |
 | D06 | Low | The order bar shows "1 items" when there is one session | "1 item" | Manual test M05 | Open |
 | D07 | Low | Registering with an email that already has an account, and a wrong password, says "New here? Please register first." although the user is already registering | A message that the account exists and to sign in instead | Manual test M02 | Open |
+| D08 | Low | Sign-up accepts letters ("acac") as a contact number | Only a valid phone number is accepted | Manual test M01 | Open |
