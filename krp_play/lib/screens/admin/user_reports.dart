@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../models/booking_order.dart'
+    show formatKlInstant, shortBookingReference;
 import '../../services/admin_reports_source.dart';
 import '../../services/admin_reservations_source.dart' show AdminAccessDenied;
+import '../../widgets/report_status.dart';
 
 class AdminReportsTab extends StatefulWidget {
   final AdminReportsSource? source;
@@ -75,7 +78,8 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     if (str.isEmpty) return '';
     final parsed = DateTime.tryParse(str);
     if (parsed != null) {
-      return _formatDateIso(parsed.toLocal());
+      // Malaysia date, like the time shown on the card.
+      return _formatDateIso(parsed.toUtc().add(const Duration(hours: 8)));
     }
     return str.length >= 10 ? str.substring(0, 10) : str;
   }
@@ -156,7 +160,9 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
           r['message'],
         ].map((v) => (v ?? '').toString().trim()).firstWhere((v) => v.isNotEmpty, orElse: () => '');
 
-        final category = (r['category'] ?? '').toString().trim();
+        // booking_issue -> Booking issue
+        final words = (r['category'] ?? '').toString().trim().replaceAll('_', ' ');
+        final category = words.isEmpty ? '' : words[0].toUpperCase() + words.substring(1);
         final rawStatus = (r['status'] ?? 'submitted').toString().trim();
         final normalizedStatus = _normalizeStatus(rawStatus);
         final dateIso = _extractDateOnly(r['created_at'] ?? r['submitted_at']);
@@ -169,13 +175,16 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
           'title': title,
           'description': description,
           'category': category,
-          'relatedBookingId': bid,
+          'relatedBookingId': shortBookingReference(
+            (booking['booking_reference'] ?? bid).toString(),
+          ),
           'facility': facility,
           'userName': userName,
           'matric': matric,
           'status': normalizedStatus,
           'normalizedStatus': normalizedStatus,
           'date': dateIso,
+          'submittedAt': r['created_at']?.toString(),
           'adminResponse': adminResponse,
           'reviewedAt': r['reviewed_at']?.toString(),
           'photos': attachments ?? const [],
@@ -236,29 +245,6 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
       _selectedStatus = 'All';
       _selectedDate = null;
     });
-  }
-
-  Color _statusColor(String status) {
-    final norm = _normalizeStatus(status);
-    if (norm == 'Resolved') return const Color(0xFF237346);
-    if (norm == 'Under Review') return const Color(0xFF1D5B96);
-    if (norm == 'Rejected') return const Color(0xFFB13D35);
-    return const Color(0xFF946000);
-  }
-
-  Widget _statusBadge(String status) {
-    final color = _statusColor(status);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withAlpha(22),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        status,
-        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
-      ),
-    );
   }
 
   void _showPhotoPreview(String imageUrl, String title) {
@@ -344,10 +330,34 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     );
   }
 
+  DateTime? _reviewedAt(Map report) =>
+      DateTime.tryParse((report['reviewedAt'] ?? '').toString());
+
+  /// Who, what, where and when; the same on the card and in the dialog.
+  List<Widget> _reportFacts(Map report) {
+    final sent = DateTime.tryParse((report['submittedAt'] ?? '').toString());
+    final who = [
+      report['userName'],
+      report['matric'],
+    ].map((v) => (v ?? '').toString()).where((v) => v.isNotEmpty).join(' · ');
+    return [
+      if (who.isNotEmpty) ReportMetaRow(Icons.person_outline, who),
+      if (report['category'].toString().isNotEmpty)
+        ReportMetaRow(Icons.sell_outlined, report['category'].toString()),
+      if (report['facility'].toString().isNotEmpty)
+        ReportMetaRow(Icons.place_outlined, report['facility'].toString()),
+      if (report['relatedBookingId'].toString().isNotEmpty)
+        ReportMetaRow(Icons.confirmation_number_outlined, 'Booking ${report['relatedBookingId']}'),
+      if (sent != null)
+        ReportMetaRow(Icons.schedule, 'Submitted ${formatKlInstant(sent)}'),
+    ];
+  }
+
   Future<void> _openReviewDialog(Map report) async {
     final choices = nextReportStatuses(report['status'].toString());
     final isFinal = choices.isEmpty;
-    String nextStatus = isFinal ? report['status'].toString() : choices.first;
+    // Nothing is chosen for a new report, so Save never changes it by accident.
+    String? nextStatus = report['status'] == 'Submitted' ? null : report['status'].toString();
     final responseController = TextEditingController(text: (report['adminResponse'] ?? '').toString());
     final photos = report['photos'] as List;
     final links = [
@@ -367,7 +377,17 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: Text(report['ref'].toString()),
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.transparent,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              insetPadding: const EdgeInsets.all(16),
+              titlePadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              title: ReportStatusBanner(
+                status: report['status'].toString(),
+                trailing: report['ref'].toString(),
+              ),
               content: SizedBox(
                 width: 480,
                 child: SingleChildScrollView(
@@ -377,35 +397,10 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                     children: [
                       Text(
                         report['title'].toString(),
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                        style: const TextStyle(color: _green, fontWeight: FontWeight.w800, fontSize: 18),
                       ),
-                      if ((report['category'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Category: ${report['category']}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                      ],
-                      if ((report['userName'] ?? '').toString().isNotEmpty ||
-                          (report['matric'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          [
-                            if ((report['userName'] ?? '').toString().isNotEmpty) report['userName'].toString(),
-                            if ((report['matric'] ?? '').toString().isNotEmpty) report['matric'].toString(),
-                          ].join(' · '),
-                          style: const TextStyle(color: Colors.grey, fontSize: 13),
-                        ),
-                      ],
-                      if ((report['facility'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Facility: ${report['facility']}', style: const TextStyle(fontSize: 13)),
-                      ],
-                      if ((report['relatedBookingId'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Related booking: ${report['relatedBookingId']}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                      ],
-                      if ((report['date'] ?? '').toString().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('Submitted ${report['date']}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
-                      ],
+                      const SizedBox(height: 4),
+                      ..._reportFacts(report),
                       const Divider(height: 20),
                       const Text('Problem description', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                       const SizedBox(height: 6),
@@ -446,30 +441,58 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                       ],
                       const SizedBox(height: 16),
                       if (isFinal) ...[
-                        Text('Status: ${report['status']} (final)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        const SizedBox(height: 6),
-                        Text(
-                          report['adminResponse'].toString().isEmpty
-                              ? 'No response was saved.'
-                              : 'Response: ${report['adminResponse']}',
-                          style: const TextStyle(fontSize: 13),
+                        if (report['adminResponse'].toString().trim().isEmpty)
+                          const Text('No response was saved.', style: TextStyle(fontSize: 13))
+                        else
+                          AdminReplyBox(
+                            status: report['status'].toString(),
+                            reply: report['adminResponse'].toString(),
+                            repliedAt: _reviewedAt(report),
+                          ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'This report is closed and cannot be changed.',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       ] else ...[
-                      DropdownButtonFormField(
-                        initialValue: nextStatus,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: 'Update report status',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      if (_reviewedAt(report) != null) ...[
+                        Text(
+                          'Last updated ${formatKlInstant(_reviewedAt(report)!)}',
+                          style: const TextStyle(color: Colors.grey, fontSize: 12),
                         ),
-                        items: choices
-                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setDialogState(() => nextStatus = val);
-                          }
-                        },
+                        const SizedBox(height: 10),
+                      ],
+                      const Text('New status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final choice in choices)
+                            ChoiceChip(
+                              label: Text(choice),
+                              avatar: Icon(
+                                reportStatusStyle(choice).icon,
+                                size: 18,
+                                color: nextStatus == choice ? Colors.white : reportStatusStyle(choice).color,
+                              ),
+                              showCheckmark: false,
+                              selected: nextStatus == choice,
+                              selectedColor: reportStatusStyle(choice).color,
+                              backgroundColor: Colors.white,
+                              side: BorderSide(color: reportStatusStyle(choice).color),
+                              labelStyle: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: nextStatus == choice ? Colors.white : reportStatusStyle(choice).color,
+                              ),
+                              onSelected: saving
+                                  ? null
+                                  : (_) => setDialogState(() {
+                                      nextStatus = choice;
+                                      saveError = null;
+                                    }),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -477,9 +500,9 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                         maxLines: 3,
                         maxLength: 2000,
                         decoration: InputDecoration(
-                          labelText: nextStatus == 'Under Review'
-                              ? 'Admin response (optional)'
-                              : 'Admin response (required)',
+                          labelText: nextStatus == 'Resolved' || nextStatus == 'Rejected'
+                              ? 'Admin response (required)'
+                              : 'Admin response (optional)',
                           helperText: 'The student can see this response.',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
@@ -500,11 +523,12 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                 ),
                 if (!isFinal) FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: _green),
-                  onPressed: saving || report['id'] == null
+                  onPressed: saving || report['id'] == null || nextStatus == null
                       ? null
                       : () async {
+                          final status = nextStatus!;
                           final response = responseController.text.trim();
-                          if (nextStatus != 'Under Review' && response.isEmpty) {
+                          if (status != 'Under Review' && response.isEmpty) {
                             setDialogState(() => saveError = 'Write a response for the student before closing the report.');
                             return;
                           }
@@ -515,7 +539,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                           try {
                             await _source.review(
                               reportId: report['id'].toString(),
-                              status: nextStatus,
+                              status: status,
                               response: response,
                               seenReviewedAt: report['reviewedAt'] as String?,
                             );
@@ -534,7 +558,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                           }
                           if (!mounted) return;
                           ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text('Report updated to $nextStatus.')),
+                            SnackBar(content: Text('Report updated to $status.')),
                           );
                           await _fetchReports();
                         },
@@ -600,16 +624,18 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('User reports', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: _green)),
-                  SizedBox(height: 6),
-                  Text(
-                    'Review issues and update their resolution progress directly in the live database.',
-                    style: TextStyle(color: Colors.grey, fontSize: 14),
-                  ),
-                ],
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('User reports', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: _green)),
+                    SizedBox(height: 6),
+                    Text(
+                      'Review issues and update their resolution progress directly in the live database.',
+                      style: TextStyle(color: Colors.grey, fontSize: 14),
+                    ),
+                  ],
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.refresh, color: _green),
@@ -762,103 +788,86 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
           else
             Column(
               children: visibleReports.map((report) {
-                final photos = (report['photos'] is List) ? (report['photos'] as List) : [];
+                final photos = report['photos'] as List;
+                final open = nextReportStatuses(report['status'].toString()).isNotEmpty;
+                final reply = report['adminResponse'].toString().trim();
+                final button = RoundedRectangleBorder(borderRadius: BorderRadius.circular(24));
                 return Card(
                   margin: const EdgeInsets.only(bottom: 16),
-                  elevation: 0,
+                  elevation: 2,
+                  shadowColor: const Color(0x331A332C),
                   color: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: Colors.grey.shade300),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ReportStatusBanner(
+                        status: report['status'].toString(),
+                        trailing: report['ref'].toString(),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Text(
-                                report['ref'].toString(),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                  color: _green,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                            Text(
+                              report['title'].toString(),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: _green, fontWeight: FontWeight.w800, fontSize: 18),
                             ),
-                            const SizedBox(width: 8),
-                            _statusBadge(report['status'].toString()),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          report['title'].toString(),
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-                        ),
-                        if ((report['description'] ?? '').toString().isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            report['description'].toString(),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                          ),
-                        ],
-                        if ((report['userName'] ?? '').toString().isNotEmpty ||
-                            (report['matric'] ?? '').toString().isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            [
-                              if ((report['userName'] ?? '').toString().isNotEmpty) report['userName'].toString(),
-                              if ((report['matric'] ?? '').toString().isNotEmpty) report['matric'].toString(),
-                            ].join(' · '),
-                            style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                          ),
-                        ],
-                        if ((report['facility'] ?? '').toString().isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          const Text('Facility', style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          Text(report['facility'].toString(), style: const TextStyle(fontSize: 14)),
-                        ],
-                        if (photos.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              const Icon(Icons.photo_library_outlined, size: 15, color: _green),
-                              const SizedBox(width: 6),
+                            if (report['description'].toString().isNotEmpty) ...[
+                              const SizedBox(height: 4),
                               Text(
-                                '${photos.length} photo(s) attached',
-                                style: const TextStyle(color: _green, fontSize: 12, fontWeight: FontWeight.w600),
+                                report['description'].toString(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.grey.shade700, fontSize: 14),
                               ),
                             ],
-                          ),
-                        ],
-                        if ((report['date'] ?? '').toString().isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Submitted ${report['date']}',
-                            style: const TextStyle(color: Colors.grey, fontSize: 12),
-                          ),
-                        ],
-                        const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () => _openReviewDialog(report),
-                            icon: const Icon(Icons.visibility_outlined, size: 18, color: Colors.black87),
-                            label: const Text('View / Update', style: TextStyle(color: Colors.black87)),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                            const SizedBox(height: 8),
+                            ..._reportFacts(report),
+                            if (photos.isNotEmpty)
+                              ReportMetaRow(Icons.photo_library_outlined, '${photos.length} photo(s) attached'),
+                            if (reply.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              AdminReplyBox(
+                                status: report['status'].toString(),
+                                reply: reply,
+                                repliedAt: _reviewedAt(report),
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            SizedBox(
+                              width: double.infinity,
+                              child: open
+                                  ? FilledButton.icon(
+                                      onPressed: () => _openReviewDialog(report),
+                                      icon: const Icon(Icons.rate_review_outlined, size: 18),
+                                      label: const Text('View / Update'),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: _green,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 14),
+                                        shape: button,
+                                      ),
+                                    )
+                                  : OutlinedButton.icon(
+                                      onPressed: () => _openReviewDialog(report),
+                                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                                      label: const Text('View details'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: _green,
+                                        padding: const EdgeInsets.symmetric(vertical: 14),
+                                        shape: button,
+                                      ),
+                                    ),
                             ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 );
               }).toList(),

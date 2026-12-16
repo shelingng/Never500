@@ -111,9 +111,8 @@ begin
   v_from := replace(lower(btrim(coalesce(v_report.status, 'submitted'))), ' ', '_');
   -- under_review -> under_review saves a progress message.
   if p_new_status is null or not (
-    (v_from = 'submitted' and p_new_status = 'under_review')
-    or (v_from = 'under_review'
-        and p_new_status in ('under_review', 'resolved', 'rejected'))
+    v_from in ('submitted', 'under_review')
+    and p_new_status in ('under_review', 'resolved', 'rejected')
   ) then
     raise exception 'REPORT_INVALID_TRANSITION' using errcode = 'P0001';
   end if;

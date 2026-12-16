@@ -16,7 +16,7 @@ After it runs, the older admin screen can no longer save reviews.
 |---|---|---|
 | Only the owner and admins read a report and its photo records | Policies in `database/report_review.sql` | `report_review.test.mjs`: owner and admin read |
 | Only `review_report()` changes a report; admins only | Same file, section 2 | direct update refused; students cannot review |
-| `submitted → under_review → resolved / rejected`, then final | `review_report()`; `nextReportStatuses()` in `admin_reports_source.dart` | invalid transitions; final report is read-only |
+| A submitted or under-review report can go to `under_review`, `resolved` or `rejected`; the last two are final | `review_report()`; `nextReportStatuses()` in `admin_reports_source.dart` | invalid transitions; final report is read-only |
 | Reviewer and time come from the server | `auth.uid()`, `clock_timestamp()` | review saves server reviewer and time |
 | Resolving or rejecting needs a response | `review_report()` and `user_reports.dart` | closing needs a response |
 | Another admin's review is never overwritten | `p_seen_reviewed_at` | stale screen cannot overwrite |

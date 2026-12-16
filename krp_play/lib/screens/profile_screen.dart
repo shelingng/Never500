@@ -6,9 +6,11 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/booking.dart';
+import '../models/booking_order.dart';
 import '../models/student_category.dart';
 import '../services/booking_service.dart';
 import '../widgets/booking_history.dart';
+import '../widgets/report_status.dart';
 
 part 'profile_sections.dart';
 
@@ -139,6 +141,9 @@ class _ProfileScreenState extends _ProfileSectionsState {
                         '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
                     description: desc,
                     adminResponse: (row['admin_response'] ?? '').toString().trim(),
+                respondedAt: DateTime.tryParse(
+                  (row['reviewed_at'] ?? '').toString(),
+                ),
                     photos: prototypePhotoCache[desc] ?? const [],
                     status: row['status'] == 'submitted'
                         ? 'Submitted'

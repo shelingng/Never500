@@ -277,7 +277,7 @@ Every change writes a `refund_events` row (`previous_status`, `new_status`, `per
 Completing a refund sets the booking to `refunded`. Refunds are paid back manually (`refund_method = manual`, `refund_channel = bank_transfer`).
 
 ### 5.5 Report (`reports.status`)
-`submitted → under_review → resolved | rejected` (admin). Students create reports; only admins change status, through `review_report`. Closing a report needs a response, and `resolved` / `rejected` are final.
+`submitted → (under_review) → resolved | rejected` (admin; the review step is optional). Students create reports; only admins change status, through `review_report`. Closing a report needs a response, and `resolved` / `rejected` are final.
 `category`: `facility_problem`, `payment_issue`, `booking_issue`. `is_refund_request` flags refund claims.
 
 ---

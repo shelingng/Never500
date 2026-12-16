@@ -9,7 +9,7 @@ import 'admin_reservations_source.dart'
 
 /// Statuses an admin may save from [status]. Empty when the report is final.
 List<String> nextReportStatuses(String status) => switch (status) {
-  'Submitted' => const ['Under Review'],
+  'Submitted' ||
   'Under Review' => const ['Under Review', 'Resolved', 'Rejected'],
   _ => const [],
 };
@@ -112,7 +112,7 @@ class SupabaseAdminReportsSource implements AdminReportsSource {
       _lookup('profiles', 'id, full_name, matric_number', 'id', ids('user_id')),
       _lookup(
         'bookings',
-        'id, facility_name, checkout_payload, '
+        'id, booking_reference, facility_name, checkout_payload, '
             'booking_items(time_slots(facilities(name)))',
         'id',
         ids('related_booking_id'),

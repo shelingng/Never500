@@ -101,7 +101,7 @@ test('students and signed-out users cannot review', async () => {
 });
 
 test('invalid transitions are refused and final reports stay final', async () => {
-  for (const s of ['submitted', 'resolved', 'rejected', 'banana', null]) {
+  for (const s of ['submitted', 'banana', null]) {
     await assert.rejects(review(ADMIN, s, 'x'), /REPORT_INVALID_TRANSITION/);
   }
   let r = await review(ADMIN, 'under_review');
@@ -110,6 +110,14 @@ test('invalid transitions are refused and final reports stay final', async () =>
   r = await review(ADMIN, 'rejected', 'Duplicate', r.reviewed_at);
   for (const s of ['under_review', 'resolved', 'rejected']) {
     await assert.rejects(review(ADMIN, s, 'x', r.reviewed_at), /REPORT_INVALID_TRANSITION/);
+  }
+});
+
+test('a submitted report can be resolved or rejected directly', async () => {
+  for (const s of ['resolved', 'rejected']) {
+    await db.query(`update public.reports set status = 'submitted', reviewed_at = null`);
+    await assert.rejects(review(ADMIN, s), /REPORT_RESPONSE_REQUIRED/);
+    assert.equal((await review(ADMIN, s, 'Done')).status, s);
   }
 });
 
