@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
+import '../models/student_category.dart';
 import '../services/auth_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.completeProfile = false});
+  const AuthScreen({super.key, this.completeProfile = false, this.authService});
 
   final bool completeProfile;
+  final AuthService? authService;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -14,7 +16,7 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   // Using standard GlobalKey to avoid generic bracket deletion
   final _formKey = GlobalKey();
-  final _authService = AuthService();
+  late final AuthService _authService = widget.authService ?? AuthService();
 
   final nameController = TextEditingController();
   final emailController = TextEditingController();
@@ -27,7 +29,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool acceptedDeclaration = false;
   bool showPassword = false;
   bool isLoading = false;
-  String category = 'krp';
+  StudentCategory category = StudentCategory.krp;
   String message = '';
 
   final Color primaryGreen = const Color(0xFF103B2B);
@@ -78,7 +80,7 @@ class _AuthScreenState extends State<AuthScreen> {
           fullName: nameController.text.trim(),
           matricNumber: matricController.text.trim(),
           contactNumber: contactController.text.trim(),
-          studentCategory: category,
+          studentCategory: category.value,
         );
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -93,6 +95,10 @@ class _AuthScreenState extends State<AuthScreen> {
         );
       }
     } catch (e) {
+      // Log before the mounted check: the screen may already be closed.
+      debugPrint(
+        '${isSignup ? 'Sign-up' : 'Sign-in'} failed: ${AuthService.logSummary(e)}',
+      );
       if (!mounted) return;
       setState(() {
         message = AuthService.messageForError(e);
@@ -146,20 +152,22 @@ class _AuthScreenState extends State<AuthScreen> {
                         _field(contactController, 'Contact number', Icons.phone_outlined),
                         _field(matricController, 'Matric number', Icons.badge_outlined),
                         const SizedBox(height: 12),
-                        DropdownButtonFormField(
+                        // SCRUM-38: options come from StudentCategory, so the
+                        // dropdown can only hold a stored value it knows.
+                        DropdownButtonFormField<StudentCategory>(
                           isExpanded: true,
-                          value: category,
+                          initialValue: category,
                           decoration: InputDecoration(
                             labelText: 'Student category',
                             prefixIcon: Icon(Icons.school_outlined, color: primaryGreen),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           ),
-                          items: const [
-                            DropdownMenuItem(value: 'krp', child: Text('KRP Student')),
-                            DropdownMenuItem(value: 'non_krp', child: Text('Non-KRP Student')),
+                          items: [
+                            for (final c in StudentCategory.values)
+                              DropdownMenuItem(value: c, child: Text(c.label)),
                           ],
                           onChanged: (value) {
-                            if (value != null) setState(() => category = value.toString());
+                            if (value != null) setState(() => category = value);
                           },
                         ),
                         const SizedBox(height: 16),

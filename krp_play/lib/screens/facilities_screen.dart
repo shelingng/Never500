@@ -1,17 +1,30 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import '../models/student_category.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/booking.dart';
+import '../models/booking_order.dart' show shortBookingReference;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/checkout_recovery.dart';
+import '../models/session_selection.dart';
 import '../services/booking_service.dart';
+import 'booking_records_screen.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+typedef BookingList = List<Booking>;
 
 class FacilitiesScreen extends StatefulWidget {
   final String category;
   final String email;
   final String studentName;
   final BookingService? bookingService;
+  final List<Booking> initialCart;
+  final Set<String>? restoredExpiredOrderIds;
+  final ValueChanged<BookingList>? onCartSaved;
 
   const FacilitiesScreen({
     super.key,
@@ -19,6 +32,9 @@ class FacilitiesScreen extends StatefulWidget {
     required this.email,
     this.studentName = 'Yu Xiang',
     this.bookingService,
+    this.initialCart = const [],
+    this.restoredExpiredOrderIds,
+    this.onCartSaved,
   });
 
   @override
@@ -32,15 +48,22 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   RealtimeChannel? _bookingsChannel;
   Timer? _availabilityTimer;
 
-  List _facilities = [];
+  List<JsonMap> _facilities = [];
   bool _loadingPrices = true;
   bool _priceLoadFailed = false;
+  List<JsonMap> _operatingHours = [];
+  bool _loadingHours = true;
+  bool _hoursLoadFailed = false;
+  int _hoursRequest = 0;
   late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
     super.initState();
+    cartItems.addAll(widget.initialCart);
     _loadPrices();
+    _loadOperatingHours();
+    _recoverCheckout();
     // The HitPay sandbox page opens in another tab. When the user comes back,
     // check the payment automatically instead of waiting for a button press.
     _lifecycleListener = AppLifecycleListener(onResume: _onAppResumed);
@@ -66,6 +89,14 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             }
           },
         )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'operating_schedules',
+          callback: (_) {
+            if (mounted) _loadOperatingHours();
+          },
+        )
         .subscribe();
 
     _availabilityTimer = Timer.periodic(const Duration(seconds: 3), (_) {
@@ -79,13 +110,17 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   }
 
   void _onAppResumed() {
-    if (_paymentUrl != null && !reservationCreated) {
+    if (_pendingBookingId != null && !reservationCreated) {
       _checkPaymentStatus(quiet: true);
     }
   }
 
   @override
   void dispose() {
+    // Keep the receipt's local items, but never restore a completed order.
+    widget.onCartSaved?.call(
+      reservationCreated ? <Booking>[] : List<Booking>.of(cartItems),
+    );
     _lifecycleListener.dispose();
     _availabilityTimer?.cancel();
     if (_bookingsChannel != null) {
@@ -103,9 +138,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       final rows = await _bookingService.getFacilities();
       if (!mounted) return;
       setState(() {
-        _facilities = (rows as List)
-            .map((r) => Map<String, dynamic>.from(r as Map))
-            .toList();
+        _facilities = rows.map((r) => JsonMap.from(r as Map)).toList();
         _loadingPrices = false;
       });
     } catch (_) {
@@ -130,14 +163,65 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   String selectedStartTime = '9:00 PM';
   int selectedDurationHours = 1;
   final List<Booking> cartItems = [];
+  String? _editingCartItemId;
+
+  bool get _canEditCart =>
+      !reservationCreated &&
+      !_isReserving &&
+      _pendingBookingId == null &&
+      !_recoveringCheckout &&
+      _recoveryError == null;
+
+  void _beginCartEdit(Booking booking) {
+    if (!_canEditCart ||
+        _loadingPrices ||
+        _priceLoadFailed ||
+        _loadingHours ||
+        _hoursLoadFailed)
+      return;
+    final name = booking.facilityName.toString();
+    final sports = ['Badminton', 'Ping Pong', 'Snooker', 'Dart'];
+    final matches = sports.where((sport) => name.startsWith('$sport '));
+    if (matches.length != 1 || booking.timeSlots.isEmpty) {
+      _showMessage(
+        'This item cannot be edited. Remove it and select a new session.',
+      );
+      return;
+    }
+    setState(() {
+      _editingCartItemId = booking.id.toString();
+      selectedSport = matches.single;
+      selectedCourt = name.substring(selectedSport.length + 1);
+      selectedDate = booking.date;
+      selectedStartTime = booking.timeSlots.first.toString();
+      selectedDurationHours = booking.timeSlots.length;
+      _dayBookings = [];
+      currentStep = 2;
+    });
+    _fetchAvailability();
+  }
+
+  void _cancelCartEdit() {
+    setState(() {
+      _editingCartItemId = null;
+      currentStep = 3;
+    });
+  }
 
   bool reservationCreated = false;
   bool _isReserving = false;
+  bool _cancellingPayment = false;
   String? _checkoutRequestId;
   num? _reservedTotal;
   String? _pendingBookingId;
+  DateTime? _paymentDeadline;
   String? _paymentUrl;
   bool _checkingPayment = false;
+  bool _recoveringCheckout = false;
+  String? _recoveredExpiredOrderId;
+  late final Set<String> _restoredExpiredOrderIds =
+      widget.restoredExpiredOrderIds ?? <String>{};
+  String? _recoveryError;
   String? _availabilityError;
   int _availabilityRequest = 0;
   String generatedBookingRef = '';
@@ -145,25 +229,68 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   List<Booking> _dayBookings = [];
   bool _isLoadingAvailability = false;
 
-  static const List<String> _weekdayStartTimes = [
-    '5:00 PM', '6:00 PM', '9:00 PM', '10:00 PM',
-  ];
+  List<String> get availableStartTimes => SessionSelection.startsForDate(
+    _operatingHours,
+    selectedDate,
+  ).map(_formatTime).toList();
 
-  static const List<String> _weekendStartTimes = [
-    '10:00 AM', '11:00 AM', '12:00 PM', '3:00 PM', '4:00 PM',
-    '5:00 PM', '6:00 PM', '9:00 PM', '10:00 PM',
-  ];
+  String? get _selectionRuleError {
+    if (_loadingHours) return 'Loading operating hours...';
+    if (_hoursLoadFailed) {
+      return 'Operating hours could not be loaded. Please retry.';
+    }
+    return SessionSelection.error(
+      allowedStarts: SessionSelection.startsForDate(
+        _operatingHours,
+        selectedDate,
+      ),
+      start: _minutesFor(selectedStartTime),
+      hours: selectedDurationHours,
+    );
+  }
 
-  List<String> get availableStartTimes {
-    final isWeekend =
-        selectedDate.weekday == DateTime.saturday ||
-        selectedDate.weekday == DateTime.sunday;
-    return isWeekend ? _weekendStartTimes : _weekdayStartTimes;
+  Future<void> _loadOperatingHours() async {
+    final request = ++_hoursRequest;
+    if (!mounted) return;
+    setState(() {
+      _loadingHours = true;
+      _hoursLoadFailed = false;
+    });
+    try {
+      final rows = await _bookingService.getOperatingSchedules();
+      if (!mounted || request != _hoursRequest) return;
+      setState(() {
+        _operatingHours = rows;
+        _loadingHours = false;
+        final starts = availableStartTimes;
+        if (starts.isNotEmpty && !starts.contains(selectedStartTime)) {
+          selectedStartTime = starts.first;
+        }
+        _autoSelectFirstAvailableCourt();
+      });
+    } catch (error) {
+      debugPrint('Operating hours load failed: $error');
+      if (!mounted || request != _hoursRequest) return;
+      setState(() {
+        _loadingHours = false;
+        _hoursLoadFailed = true;
+      });
+    }
   }
 
   static const List<String> monthNames = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
 
   String get formattedDate =>
@@ -213,6 +340,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   String _getCourtStatus(String facilityName, List<String> requestedSlots) {
     if (_availabilityError != null) return 'Unavailable';
+    if (_selectionRuleError != null) return 'Outside hours';
     for (final booking in _dayBookings) {
       final stat = booking.status.trim().toLowerCase();
       if (_sameFacility(booking.facilityName, facilityName) &&
@@ -231,6 +359,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
     if (cartItems.any(
       (item) =>
+          item.id.toString() != _editingCartItemId &&
           _sameFacility(item.facilityName, facilityName) &&
           DateUtils.isSameDay(item.date, selectedDate) &&
           item.timeSlots.any((slot) => requestedSlots.contains(slot)),
@@ -315,11 +444,12 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     return _priceFor(rows.first);
   }
 
-  num _priceFor(Map<String, dynamic> facility) {
-    final category = widget.category.trim().toLowerCase();
-    return facility[category == 'krp' || category == 'krp student'
-            ? 'krp_price'
-            : 'non_krp_price']
+  // SCRUM-38: a missing or unknown category is never given the KRP rate.
+  StudentCategory? get _studentCategory =>
+      StudentCategory.parse(widget.category);
+
+  num _priceFor(JsonMap facility) {
+    return facility[(_studentCategory ?? StudentCategory.nonKrp).priceColumn]
         as num;
   }
 
@@ -361,10 +491,16 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
           onPressed: () {
-            if (_isReserving) return;
-            if (currentStep > 1 && !reservationCreated && _paymentUrl == null) {
+            if (_isReserving || _cancellingPayment) return;
+            if (currentStep > 1 &&
+                !reservationCreated &&
+                _pendingBookingId == null) {
               setState(() => currentStep -= 1);
             } else {
+              // Save before Home becomes visible again.
+              widget.onCartSaved?.call(
+                reservationCreated ? <Booking>[] : List<Booking>.of(cartItems),
+              );
               Navigator.of(context).pop();
             }
           },
@@ -399,7 +535,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: currentStep == 3
+      bottomNavigationBar: _editingCartItemId != null
+          ? null
+          : currentStep == 3
           ? _buildCheckoutBar()
           : cartItems.isNotEmpty && currentStep < 3
           ? _buildCartBar()
@@ -408,12 +546,42 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   }
 
   Widget _buildCurrentStepCard() {
+    if (_recoveringCheckout) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Checking your unfinished checkout...'),
+          ],
+        ),
+      );
+    }
+    if (_recoveryError != null) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_recoveryError!),
+          TextButton(
+            onPressed: _recoverCheckout,
+            child: const Text('Retry checkout recovery'),
+          ),
+        ],
+      );
+    }
     switch (currentStep) {
-      case 1: return _buildStep1ChooseSport();
-      case 2: return _buildStep2ChooseCourt();
-      case 3: return _buildStep3ReviewBooking();
-      case 4: return _buildStep4PaymentAndStatus();
-      default: return _buildStep1ChooseSport();
+      case 1:
+        return _buildStep1ChooseSport();
+      case 2:
+        return _buildStep2ChooseCourt();
+      case 3:
+        return _buildStep3ReviewBooking();
+      case 4:
+        return _buildStep4PaymentAndStatus();
+      default:
+        return _buildStep1ChooseSport();
     }
   }
 
@@ -447,7 +615,15 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                   style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                 ),
                 const SizedBox(height: 24),
-                if (_loadingPrices) const LinearProgressIndicator(),
+                if (_loadingPrices || _loadingHours)
+                  const LinearProgressIndicator(),
+                if (_hoursLoadFailed)
+                  TextButton(
+                    onPressed: _loadOperatingHours,
+                    child: const Text(
+                      'Operating hours could not be loaded. Retry',
+                    ),
+                  ),
                 if (_priceLoadFailed)
                   TextButton(
                     onPressed: _loadPrices,
@@ -478,6 +654,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       onTap:
           _loadingPrices ||
               _priceLoadFailed ||
+              _loadingHours ||
+              _hoursLoadFailed ||
               !_facilities.any(
                 (f) => f['name'].toString().startsWith('$sport '),
               )
@@ -549,11 +727,15 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   IconData _sportIcon(String sport) {
     switch (sport) {
-      case 'Badminton': return Icons.sports_tennis;
+      case 'Badminton':
+        return Icons.sports_tennis;
       case 'Ping Pong':
-      case 'Snooker': return Icons.table_restaurant;
-      case 'Dart': return Icons.gps_fixed;
-      default: return Icons.sports;
+      case 'Snooker':
+        return Icons.table_restaurant;
+      case 'Dart':
+        return Icons.gps_fixed;
+      default:
+        return Icons.sports;
     }
   }
 
@@ -573,7 +755,11 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildPanelHeader('02 Choose your court'),
+          _buildPanelHeader(
+            _editingCartItemId == null
+                ? '02 Choose your court'
+                : 'Edit your booking',
+          ),
           Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -643,6 +829,18 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 ),
                 const SizedBox(height: 20),
 
+                if (_selectionRuleError != null) ...[
+                  Text(
+                    _selectionRuleError!,
+                    style: const TextStyle(color: Color(0xFF946000)),
+                  ),
+                  if (_hoursLoadFailed)
+                    TextButton(
+                      onPressed: _loadOperatingHours,
+                      child: const Text('Retry operating hours'),
+                    ),
+                  const SizedBox(height: 12),
+                ],
                 if (_availabilityError != null)
                   TextButton.icon(
                     onPressed: _fetchAvailability,
@@ -681,7 +879,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                           statusColor = const Color(0xFF2E7D32);
                           surfaceTint = const Color(0xFFF3FAF5);
                           isSelectable = true;
-                        } else if (status == 'Booked' || status == 'Reserved' || status == 'In Cart') {
+                        } else if (status == 'Booked' ||
+                            status == 'Reserved' ||
+                            status == 'In Cart') {
                           statusColor = const Color(0xFFD32F2F);
                           surfaceTint = const Color(0xFFFDF2F2);
                         } else {
@@ -714,50 +914,178 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                   ),
 
                 const SizedBox(height: 16),
-                Text(
-                  'Selected: $selectedCourt',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF1B2420),
+                if (_editingCartItemId != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F7F3),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFD8E7DD)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.edit_calendar_outlined,
+                          color: primaryGreen,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Selected: $selectedCourt',
+                                style: TextStyle(
+                                  color: primaryGreen,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '$formattedDate · $timeRangeString',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF65756C),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'RM${totalAmount.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            color: primaryGreen,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 17,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text(
+                    'Selected: $selectedCourt',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1B2420),
+                    ),
                   ),
-                ),
                 const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryGreen,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                if (_editingCartItemId != null)
+                  _buildCartEditActions(requestedTimeSlots)
+                else
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryGreen,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
-                    ),
-                    onPressed:
-                        _isLoadingAvailability ||
-                            _availabilityError != null ||
-                            _getCourtStatus(
-                                  _selectedFacilityName,
-                                  requestedTimeSlots,
-                                ) !=
-                                'Available'
-                        ? null
-                        : _addSelectedToCart,
-                    child: const Text(
-                      'Add to cart',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
+                      onPressed:
+                          _isLoadingAvailability ||
+                              _availabilityError != null ||
+                              _getCourtStatus(
+                                    _selectedFacilityName,
+                                    requestedTimeSlots,
+                                  ) !=
+                                  'Available'
+                          ? null
+                          : _addSelectedToCart,
+                      child: Text(
+                        _editingCartItemId == null
+                            ? 'Add to cart'
+                            : 'Save changes',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCartEditActions(List<String> requestedTimeSlots) {
+    final canSave =
+        _canEditCart &&
+        !_loadingPrices &&
+        !_priceLoadFailed &&
+        !_isLoadingAvailability &&
+        _availabilityError == null &&
+        _getCourtStatus(_selectedFacilityName, requestedTimeSlots) ==
+            'Available';
+    final cancel = OutlinedButton(
+      onPressed: _cancelCartEdit,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: primaryGreen,
+        side: const BorderSide(color: Color(0xFFCBD8D0)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      child: const Text('Cancel edit'),
+    );
+    final save = ElevatedButton(
+      onPressed: canSave ? _addSelectedToCart : null,
+      child: const FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_rounded, size: 20),
+            SizedBox(width: 8),
+            Text('Save changes', style: TextStyle(fontWeight: FontWeight.w700)),
+          ],
+        ),
+      ),
+      style: ElevatedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        backgroundColor: primaryGreen,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Your order changes only when you save.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF65756C)),
+        ),
+        const SizedBox(height: 14),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 340) {
+              return Column(
+                children: [
+                  SizedBox(width: double.infinity, height: 48, child: save),
+                  const SizedBox(height: 10),
+                  SizedBox(width: double.infinity, height: 48, child: cancel),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: SizedBox(height: 48, child: cancel)),
+                const SizedBox(width: 12),
+                Expanded(child: SizedBox(height: 48, child: save)),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 
@@ -899,7 +1227,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                       const SizedBox(height: 10),
                       _summaryRow('Total hours', '$cartTotalHours'),
                       const SizedBox(height: 10),
-                      _summaryRow('Student category', widget.category),
+                      _summaryRow(
+                        'Student category',
+                        StudentCategory.labelFor(widget.category),
+                      ),
                       const Divider(height: 24),
                       Row(
                         children: [
@@ -941,9 +1272,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   Widget _buildCartItemCard(Booking booking) {
     final facilityName = booking.facilityName.toString();
-    final sport = facilityName.split(
-      RegExp(r'\s+(?:Court|Table|Board)\b', caseSensitive: false),
-    ).first;
+    final sport = facilityName
+        .split(RegExp(r'\s+(?:Court|Table|Board)\b', caseSensitive: false))
+        .first;
     final court = facilityName.startsWith('$sport ')
         ? facilityName.substring(sport.length + 1)
         : facilityName;
@@ -1000,17 +1331,38 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           Column(
             children: [
               Text(
-                'RM${booking.totalPrice}',
+                'RM${(booking.totalPrice as num).toStringAsFixed(2)}',
                 style: const TextStyle(
                   color: Color(0xFF103B2B),
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.delete_outline, size: 19),
-                color: Colors.grey.shade500,
-                onPressed: () => _removeCartItem(booking),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Edit booking',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    color: primaryGreen,
+                    onPressed:
+                        _canEditCart &&
+                            !_loadingPrices &&
+                            !_priceLoadFailed &&
+                            !_loadingHours &&
+                            !_hoursLoadFailed
+                        ? () => _beginCartEdit(booking)
+                        : null,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 19),
+                    color: Colors.grey.shade500,
+                    tooltip: 'Remove booking',
+                    onPressed: _canEditCart
+                        ? () => _removeCartItem(booking)
+                        : null,
+                  ),
+                ],
               ),
             ],
           ),
@@ -1071,7 +1423,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
               ),
             ),
             ElevatedButton(
-              onPressed: () => setState(() => currentStep = 3),
+              onPressed: _editingCartItemId != null
+                  ? _cancelCartEdit
+                  : () => setState(() => currentStep = 3),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.white,
                 foregroundColor: primaryGreen,
@@ -1079,8 +1433,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                   borderRadius: BorderRadius.circular(9),
                 ),
               ),
-              child: const Text(
-                'View order',
+              child: Text(
+                _editingCartItemId == null ? 'View order' : 'Cancel edit',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -1118,7 +1472,27 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     );
   }
 
-  void _addSelectedToCart() {
+  Future<void> _addSelectedToCart() async {
+    if (!_canEditCart ||
+        _loadingPrices ||
+        _priceLoadFailed ||
+        _isLoadingAvailability ||
+        _availabilityError != null)
+      return;
+    final editingId = _editingCartItemId;
+    final originalIndex = editingId == null
+        ? -1
+        : cartItems.indexWhere((item) => item.id.toString() == editingId);
+    if (editingId != null && originalIndex < 0) {
+      _showMessage('This item is no longer in your cart.');
+      _cancelCartEdit();
+      return;
+    }
+    final ruleError = _selectionRuleError;
+    if (ruleError != null) {
+      _showMessage(ruleError);
+      return;
+    }
     final date = DateTime(
       selectedDate.year,
       selectedDate.month,
@@ -1138,8 +1512,52 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       return;
     }
 
+    // The same session twice would double the total and be rejected at Pay
+    // (DUPLICATE_CART_SLOT), so stop it here with a clear message.
+    final overlapsCart = cartItems.any(
+      (item) =>
+          item.id.toString() != _editingCartItemId &&
+          _sameFacility(item.facilityName, facilityName) &&
+          DateUtils.isSameDay(item.date, date) &&
+          List<String>.from(item.timeSlots as List).any(timeSlots.contains),
+    );
+    if (overlapsCart) {
+      _showMessage(
+        'This time is already in your order for $facilityName. Choose a different time.',
+      );
+      return;
+    }
+
+    if (editingId != null &&
+        _recoveredExpiredOrderId != null &&
+        _bookingService.checkoutUserId != null) {
+      final owner = _bookingService.checkoutUserId;
+      final snapshot =
+          '$selectedSport|$selectedCourt|$selectedDate|$selectedStartTime|$selectedDurationHours';
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final saved = await prefs.setBool(
+          'dismissed-expired-order:$owner:$_recoveredExpiredOrderId',
+          true,
+        );
+        if (!saved) throw StateError('Could not save edit');
+      } catch (_) {
+        if (mounted)
+          _showMessage('Could not save your edit. Please try again.');
+        return;
+      }
+      if (!mounted ||
+          _bookingService.checkoutUserId != owner ||
+          editingId != _editingCartItemId ||
+          !_canEditCart ||
+          snapshot !=
+              '$selectedSport|$selectedCourt|$selectedDate|$selectedStartTime|$selectedDurationHours' ||
+          _isLoadingAvailability ||
+          _getCourtStatus(facilityName, timeSlots) != 'Available')
+        return;
+    }
     final booking = Booking(
-      id: 'CART-${DateTime.now().microsecondsSinceEpoch}',
+      id: editingId ?? 'CART-${DateTime.now().microsecondsSinceEpoch}',
       userId: widget.email,
       facilityName: facilityName,
       date: date,
@@ -1151,13 +1569,47 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
     setState(() {
       _checkoutRequestId = null;
-      cartItems.add(booking);
-      currentStep = 1;
+      if (editingId == null) {
+        cartItems.add(booking);
+        currentStep = 1;
+      } else {
+        final index = cartItems.indexWhere(
+          (item) => item.id.toString() == editingId,
+        );
+        if (index < 0) return;
+        cartItems[index] = booking;
+        _editingCartItemId = null;
+        currentStep = 3;
+      }
     });
-    _showMessage('Added to your order.');
+    _showMessage(
+      editingId == null ? 'Added to your order.' : 'Order item updated.',
+    );
   }
 
-  void _removeCartItem(Booking booking) {
+  Future<void> _removeCartItem(Booking booking) async {
+    final expiredId = _recoveredExpiredOrderId;
+    final owner = _bookingService.checkoutUserId;
+
+    // Remember an explicit deletion, not merely opening the recovered order.
+    if (expiredId != null && owner != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!mounted || _bookingService.checkoutUserId != owner) return;
+        final saved = await prefs.setBool(
+          'dismissed-expired-order:$owner:$expiredId',
+          true,
+        );
+        if (!saved) throw StateError('Could not save dismissal');
+      } catch (error) {
+        if (mounted) {
+          _showMessage('Could not save this removal. Please try again.');
+        }
+        return;
+      }
+    }
+
+    if (!mounted || _bookingService.checkoutUserId != owner) return;
     setState(() {
       _checkoutRequestId = null;
       cartItems.removeWhere((item) => item.id == booking.id);
@@ -1168,6 +1620,92 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _buildCancelPendingButton() {
+    if (_pendingBookingId == null || reservationCreated) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: SizedBox(
+        width: double.infinity,
+        height: 46,
+        child: OutlinedButton(
+          onPressed: (_isReserving || _cancellingPayment || _checkingPayment)
+              ? null
+              : _cancelPendingCheckout,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: const Color(0xFFB13D35),
+            side: const BorderSide(color: Color(0xFFB13D35)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: Text(
+            _cancellingPayment ? 'Cancelling...' : 'Cancel payment',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _cancelPendingCheckout() async {
+    final bookingId = _pendingBookingId;
+    if (bookingId == null || _cancellingPayment) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel pending payment?'),
+        content: const Text(
+          'This will cancel your pending booking and release your held time slot immediately.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Keep hold'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFFB13D35),
+            ),
+            child: const Text('Cancel payment'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _cancellingPayment = true);
+    try {
+      await _bookingService.cancelPendingBooking(bookingId);
+      if (!mounted) return;
+      setState(() {
+        _paymentUrl = null;
+        _pendingBookingId = null;
+        _paymentDeadline = null;
+        _checkoutRequestId = null;
+        _reservedTotal = null;
+        currentStep = 3;
+      });
+      _showMessage(
+        'Pending payment cancelled. Your slot hold has been released.',
+      );
+    } on PaymentException catch (e) {
+      if (!mounted) return;
+      _showMessage(e.message);
+      await _checkPaymentStatus(quiet: true);
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Could not cancel payment. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _cancellingPayment = false);
+    }
   }
 
   Widget _buildStep4PaymentAndStatus() {
@@ -1227,7 +1765,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                           ],
                         ),
                         Text(
-                          'RM${cartTotal.toStringAsFixed(2)}',
+                          'RM${(_reservedTotal ?? cartTotal).toStringAsFixed(2)}',
                           style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.bold,
@@ -1248,78 +1786,234 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                     ),
                     const SizedBox(height: 20),
                     _buildPayNowButton(),
+                    _buildCancelPendingButton(),
                   ],
                 ],
-                if (reservationCreated) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEBF5E9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFC7E5C3)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(
-                              Icons.check_circle_outline,
-                              size: 20,
-                              color: Color(0xFF2E7D32),
-                            ),
-                            SizedBox(width: 8),
-                            Text(
-                              'Payment successful',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF2E7D32),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          'Sandbox test payment received - booking confirmed',
-                        ),
-                        Text(
-                          '$generatedBookingRef · ${cartItems.length} items',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'RM${(_reservedTotal ?? cartTotal).toStringAsFixed(2)}',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'SANDBOX / TEST PAYMENT. No live money was charged.',
-                        ),
-                        const SizedBox(height: 12),
-                        InkWell(
-                          onTap: () => Navigator.of(context).pop(),
-                          child: Text(
-                            'View booking details →',
+                if (reservationCreated) _buildPaymentSuccessCard(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // SCRUM-48 (S22): payment result. Short reference, a clear receipt and a
+  // button that opens Booking Records (it used to pop back to Home).
+  void _openMyBookings() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => BookingRecordsScreen(email: widget.email),
+      ),
+    );
+  }
+
+  IconData _successFacilityIcon(String name) {
+    final n = name.toLowerCase();
+    if (n.contains('badminton')) return Icons.sports_tennis;
+    if (n.contains('ping pong')) return Icons.sports_handball;
+    if (n.contains('snooker')) return Icons.sports_bar;
+    if (n.contains('dart')) return Icons.adjust;
+    if (n.contains('gym')) return Icons.fitness_center;
+    return Icons.sports;
+  }
+
+  Widget _buildPaymentSuccessCard() {
+    const okGreen = Color(0xFF2E7D32);
+    const muted = Color(0xFF65756C);
+    const lime = Color(0xFFC5F84B);
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final shortRef = shortBookingReference(generatedBookingRef);
+    final amount = (_reservedTotal ?? cartTotal).toStringAsFixed(2);
+
+    Widget receiptRow(String label, Widget value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Text(label, style: const TextStyle(color: muted, fontSize: 13)),
+          const Spacer(),
+          value,
+        ],
+      ),
+    );
+
+    return Container(
+      key: const ValueKey('payment-success-card'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: subtleBorder),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Big tick and headline.
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: const BoxDecoration(
+              color: Color(0xFFE8F5E9),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.check_rounded, size: 36, color: okGreen),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Booking confirmed!',
+            style: TextStyle(
+              color: primaryGreen,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Sandbox test payment received. No live money was charged.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: muted, fontSize: 13),
+          ),
+          const SizedBox(height: 18),
+
+          // Receipt.
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF5F8F6),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              children: [
+                receiptRow(
+                  'Reference',
+                  Tooltip(
+                    message: 'Tap to copy the full reference',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () {
+                        Clipboard.setData(
+                          ClipboardData(text: generatedBookingRef),
+                        );
+                        _showMessage('Booking reference copied');
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            shortRef,
                             style: TextStyle(
+                              color: primaryGreen,
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
-                              color: primaryGreen,
+                              letterSpacing: 0.5,
                             ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(Icons.copy, size: 14, color: muted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                receiptRow(
+                  'Amount paid',
+                  Text(
+                    'RM$amount',
+                    style: TextStyle(
+                      color: primaryGreen,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                receiptRow(
+                  'Paid via',
+                  Text(
+                    'HitPay sandbox',
+                    style: TextStyle(
+                      color: primaryGreen,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Divider(height: 18, color: Color(0xFFE2E9E4)),
+                for (final item in cartItems)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Icon(
+                            _successFacilityIcon(item.facilityName.toString()),
+                            size: 16,
+                            color: primaryGreen,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.facilityName.toString(),
+                                style: TextStyle(
+                                  color: primaryGreen,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '${weekdays[item.date.weekday - 1]}, '
+                                '${item.date.day} ${monthNames[item.date.month - 1]} · '
+                                '${item.timeSlots.first} - ${_formatTime(_minutesFor(item.timeSlots.first.toString()) + (item.timeSlots.length as int) * 60)}',
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
               ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Go to Booking Records, not Home.
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: FilledButton.icon(
+              key: const ValueKey('view-my-bookings'),
+              style: FilledButton.styleFrom(
+                backgroundColor: primaryGreen,
+                foregroundColor: lime,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              onPressed: _openMyBookings,
+              icon: const Icon(Icons.receipt_long_outlined, size: 18),
+              label: const Text('View my bookings'),
             ),
           ),
         ],
@@ -1359,13 +2053,24 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             borderRadius: BorderRadius.circular(10),
           ),
         ),
-        onPressed: !_isReserving ? _reserveSelectedCart : null,
+        onPressed: !_isReserving && !_cancellingPayment
+            ? _reserveSelectedCart
+            : null,
         child: Text(
-          _isReserving ? 'Processing...' : 'Pay Now',
+          _isReserving
+              ? 'Processing...'
+              : (_pendingBookingId == null ? 'Pay Now' : 'Resume payment'),
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
         ),
       ),
     );
+  }
+
+  String _deadlineLabel(DateTime deadline) {
+    final kl = deadline.toUtc().add(const Duration(hours: 8));
+    final hour = kl.hour % 12 == 0 ? 12 : kl.hour % 12;
+    final minute = kl.minute.toString().padLeft(2, '0');
+    return '${kl.day} ${monthNames[kl.month - 1]} ${kl.year}, $hour:$minute ${kl.hour < 12 ? 'AM' : 'PM'} (MYT)';
   }
 
   Widget _buildAwaitingPaymentPanel() {
@@ -1392,8 +2097,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Pay on the HitPay sandbox page within 10 minutes, then come back here and check the status. Returning from that page does not confirm the booking.',
+          Text(
+            _paymentDeadline == null
+                ? 'Complete payment before your reservation expires, then return here to check its status.'
+                : 'Original payment deadline: ${_deadlineLabel(_paymentDeadline!)}. Resuming does not extend your hold.',
           ),
           const SizedBox(height: 14),
           SizedBox(
@@ -1414,12 +2121,15 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             width: double.infinity,
             height: 46,
             child: OutlinedButton(
-              onPressed: _checkingPayment ? null : _checkPaymentStatus,
+              onPressed: _checkingPayment || _cancellingPayment
+                  ? null
+                  : _checkPaymentStatus,
               child: Text(
                 _checkingPayment ? 'Checking...' : "I've paid - check status",
               ),
             ),
           ),
+          _buildCancelPendingButton(),
         ],
       ),
     );
@@ -1437,16 +2147,142 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       webOnlyWindowName: '_blank',
     );
     if (!opened && mounted) {
-      _showMessage('Could not open the payment page. Allow pop-ups and try again.');
+      _showMessage(
+        'Could not open the payment page. Allow pop-ups and try again.',
+      );
     }
   }
 
-  // The hold is gone, so drop the old bill and send the user back to pick
-  // slots again. The cart is kept so they can pay with one more tap.
+  Future<void> _recoverCheckout() async {
+    if (_recoveringCheckout) return;
+    final owner = _bookingService.checkoutUserId;
+    setState(() {
+      _recoveringCheckout = true;
+      _recoveryError = null;
+    });
+    try {
+      final saved = await _bookingService.getCheckoutForRecovery();
+      if (!mounted || _bookingService.checkoutUserId != owner) return;
+      if (saved != null) {
+        final expired = !saved.canResumeAt(DateTime.now());
+        if (expired) {
+          final prefs = await SharedPreferences.getInstance();
+          if (!mounted || _bookingService.checkoutUserId != owner) return;
+          final key = 'dismissed-expired-order:$owner:${saved.order.id}';
+          if (prefs.getBool(key) == true) return;
+          _recoveredExpiredOrderId = saved.order.id;
+        }
+        // An expired order is a one-time recovery, not the current draft.
+        // Keep subsequent edits, including an intentionally empty cart.
+        if (expired && _restoredExpiredOrderIds.contains(saved.order.id)) {
+          return;
+        }
+        if (saved.cart.isEmpty) {
+          throw StateError(
+            'This unfinished order has no recoverable sessions.',
+          );
+        }
+        _applyRecoveredCheckout(saved);
+        if (expired) {
+          await _resetExpiredPayment();
+          if (mounted) {
+            _restoredExpiredOrderIds.add(saved.order.id);
+          }
+          if (mounted) {
+            _showMessage(
+              'Your previous hold expired. Your cart was restored. Review availability before paying again.',
+            );
+          }
+        } else {
+          _showMessage(
+            'Your unfinished order was restored. Resume payment to continue with the same booking.',
+          );
+        }
+      }
+    } catch (error) {
+      debugPrint('Checkout recovery failed: $error');
+      if (mounted) {
+        setState(
+          () => _recoveryError =
+              'Could not check your unfinished order. Retry before starting another checkout.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recoveringCheckout = false);
+    }
+  }
+
+  void _applyRecoveredCheckout(CheckoutRecovery saved) {
+    setState(() {
+      cartItems
+        ..clear()
+        ..addAll(saved.cart);
+      _pendingBookingId = saved.order.id;
+      _paymentDeadline = saved.order.paymentDeadline;
+      _checkoutRequestId = saved.requestId;
+      _reservedTotal = saved.order.total;
+      generatedBookingRef = saved.order.reference;
+      selectedDate = saved.cart.first.date;
+      currentStep = 4;
+      _paymentUrl = null;
+    });
+  }
+
+  /// Re-check the owned order before reusing its HitPay checkout.
+  /// This path never calls reserveCart.
+  Future<void> _resumePendingCheckout() async {
+    final bookingId = _pendingBookingId;
+    if (bookingId == null) return;
+    final owner = _bookingService.checkoutUserId;
+    final saved = await _bookingService.getCheckoutForRecovery(
+      bookingId: bookingId,
+    );
+    if (!mounted || _bookingService.checkoutUserId != owner) return;
+    if (saved == null) {
+      throw const PaymentException(
+        'This order is no longer available. Check your booking history.',
+      );
+    }
+    if (saved.order.status.toLowerCase() == 'confirmed') {
+      setState(() {
+        reservationCreated = true;
+        _paymentUrl = null;
+      });
+      return;
+    }
+    if (!saved.canResumeAt(DateTime.now())) {
+      await _resetExpiredPayment();
+      if (mounted) {
+        _showMessage(
+          'This order can no longer be paid. Review your cart and booking history before checking out again.',
+        );
+      }
+      return;
+    }
+    final created = await _bookingService.createHitpayPayment(bookingId);
+    if (!mounted || _bookingService.checkoutUserId != owner) return;
+    if (created['bookingStatus'] == 'confirmed') {
+      setState(() {
+        reservationCreated = true;
+        _paymentUrl = null;
+      });
+      return;
+    }
+    final url = created['paymentUrl']?.toString();
+    if (url == null || !BookingService.isSandboxCheckoutUrl(url)) {
+      throw const PaymentException(
+        'HitPay did not return a sandbox checkout page.',
+      );
+    }
+    setState(() => _paymentUrl = url);
+  }
+
+  // Drop the expired hold; keep the restored cart for a fresh availability check.
   Future<void> _resetExpiredPayment() async {
     setState(() {
       _paymentUrl = null;
       _pendingBookingId = null;
+      _paymentDeadline = null;
       _checkoutRequestId = null;
       _reservedTotal = null;
       currentStep = 2;
@@ -1468,8 +2304,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       final deadline = DateTime.tryParse(
         result['paymentDeadline']?.toString() ?? '',
       );
-      final holdExpired =
-          deadline != null && !deadline.isAfter(DateTime.now());
+      final holdExpired = deadline != null && !deadline.isAfter(DateTime.now());
 
       if (status == 'confirmed') {
         setState(() {
@@ -1511,15 +2346,17 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   Future<void> _removeConflictingCartItems() async {
     final cartSnapshot = List<Booking>.from(cartItems);
     final unavailable = <Booking>[];
-    final dates = <DateTime, List<Booking>>{};
+    final dates = <DateTime, BookingList>{};
     try {
       for (final item in cartSnapshot) {
         final date = DateUtils.dateOnly(item.date);
-        final bookings = dates[date] ??=
-            await _bookingService.getBookingsForDate(date);
+        final bookings = dates[date] ??= await _bookingService
+            .getBookingsForDate(date);
         final requestedSlots = List<String>.from(item.timeSlots as List);
         final blocked = bookings.any((booking) {
-          if (!_sameFacility(booking.facilityName, item.facilityName)) return false;
+          if (!_sameFacility(booking.facilityName, item.facilityName)) {
+            return false;
+          }
           final occupiedSlots = List<String>.from(booking.timeSlots as List);
           return occupiedSlots.any(requestedSlots.contains);
         });
@@ -1543,22 +2380,26 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     });
     await _fetchAvailability();
     if (!mounted) return;
-    final details = unavailable.map((item) {
-      final date = item.date;
-      final start = item.timeSlots.first.toString();
-      final end = _formatTime(
-        _minutesFor(start) + (item.timeSlots.length as int) * 60,
-      );
-      return '${item.facilityName} · ${date.day} ${monthNames[date.month - 1]} ${date.year} · $start–$end';
-    }).join('\n\n');
+    final details = unavailable
+        .map((item) {
+          final date = item.date;
+          final start = item.timeSlots.first.toString();
+          final end = _formatTime(
+            _minutesFor(start) + (item.timeSlots.length as int) * 60,
+          );
+          return '${item.facilityName} · ${date.day} ${monthNames[date.month - 1]} ${date.year} · $start–$end';
+        })
+        .join('\n\n');
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Selected slot is no longer available'),
         content: SingleChildScrollView(
-          child: Text(unavailable.isEmpty
-              ? 'A selected slot was booked or reserved before checkout. No payment was started. Please choose another slot.'
-              : '$details\n\nThese slots are booked, reserved or unavailable and have been removed from your cart. Other cart items are kept. No payment was started.'),
+          child: Text(
+            unavailable.isEmpty
+                ? 'A selected slot was booked or reserved before checkout. No payment was started. Please choose another slot.'
+                : '$details\n\nThese slots are booked, reserved or unavailable and have been removed from your cart. Other cart items are kept. No payment was started.',
+          ),
         ),
         actions: [
           TextButton(
@@ -1572,9 +2413,18 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   Future<void> _reserveSelectedCart() async {
     if (_isReserving || cartItems.isEmpty || reservationCreated) return;
+    if (_studentCategory == null) {
+      // The server would refuse with PROFILE_CATEGORY_REQUIRED anyway.
+      _showMessage(StudentCategory.notSetHelp);
+      return;
+    }
     setState(() => _isReserving = true);
     final key = _checkoutRequestId ??= BookingService.newCheckoutRequestId();
     try {
+      if (_pendingBookingId != null) {
+        await _resumePendingCheckout();
+        return;
+      }
       final booking = await _bookingService.reserveCart(
         cartItems,
         requestId: key,
@@ -1582,8 +2432,11 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       if (!mounted) return;
       setState(() {
         _pendingBookingId = booking['id'].toString();
+        _paymentDeadline = DateTime.tryParse(
+          booking['payment_deadline']?.toString() ?? '',
+        );
         generatedBookingRef = booking['reference'].toString();
-        _reservedTotal = (booking['total_amount'] as num?) ?? cartTotal;
+        _reservedTotal = booking['total_amount'] as num;
       });
       if (booking['status'] == 'confirmed') {
         setState(() => reservationCreated = true);
@@ -1639,10 +2492,20 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         _showMessage(
           'Prices have changed. Rebuild your cart with the updated prices before paying.',
         );
+      } else if (e.message.contains('OUTSIDE_OPERATING_HOURS') ||
+          e.message.contains('INVALID_SESSION') ||
+          e.message.contains('INVALID_DATE')) {
+        _checkoutRequestId = null;
+        await _loadOperatingHours();
+        if (!mounted) return;
+        setState(() => currentStep = 3);
+        _showMessage(SessionSelection.serverError(e.message));
       } else if (e.code == 'PGRST202') {
         _showMessage(
           'Checkout is not configured yet. The reviewed database script must be deployed first.',
         );
+      } else if (e.message.contains('PROFILE_CATEGORY_REQUIRED')) {
+        _showMessage(StudentCategory.notSetHelp);
       } else {
         _showMessage(
           'Could not reserve this cart. Check the session times and account category.',
@@ -1681,11 +2544,19 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   }
 
   void _showDatePickerDialog() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final lastDate = today.add(const Duration(days: 30));
+    final chosen = DateUtils.dateOnly(selectedDate);
+    final initial = chosen.isBefore(today)
+        ? today
+        : chosen.isAfter(lastDate)
+        ? lastDate
+        : chosen;
     final picked = await showDatePicker(
       context: context,
-      initialDate: selectedDate,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
+      initialDate: initial,
+      firstDate: today,
+      lastDate: lastDate,
       builder: (context, child) => Theme(
         data: Theme.of(context).copyWith(
           colorScheme: ColorScheme.light(
@@ -1699,7 +2570,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     if (picked != null && picked != selectedDate) {
       setState(() {
         selectedDate = picked;
-        if (!availableStartTimes.contains(selectedStartTime)) {
+        if (availableStartTimes.isNotEmpty &&
+            !availableStartTimes.contains(selectedStartTime)) {
           selectedStartTime = availableStartTimes.first;
         }
       });
@@ -1726,6 +2598,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
               const SizedBox(height: 12),
+              if (availableStartTimes.isEmpty)
+                const Text('No bookable start times for this date.'),
               GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -1948,14 +2822,21 @@ class _SportChoiceIconPainter extends CustomPainter {
       canvas.translate(12, 11);
       canvas.rotate(0.6);
       canvas.drawOval(const Rect.fromLTWH(-7, -8, 14, 16), fill);
-      canvas.drawLine(const Offset(0, 7), const Offset(0, 16),
-          pen..strokeWidth = 4);
+      canvas.drawLine(
+        const Offset(0, 7),
+        const Offset(0, 16),
+        pen..strokeWidth = 4,
+      );
       canvas.restore();
       canvas.drawCircle(const Offset(23, 5), 3, pen..strokeWidth = 1.8);
     } else {
       for (final point in const [
-        Offset(11, 7), Offset(7, 14), Offset(15, 14),
-        Offset(3, 21), Offset(11, 21), Offset(19, 21),
+        Offset(11, 7),
+        Offset(7, 14),
+        Offset(15, 14),
+        Offset(3, 21),
+        Offset(11, 21),
+        Offset(19, 21),
       ]) {
         canvas.drawCircle(point, 3, fill);
       }

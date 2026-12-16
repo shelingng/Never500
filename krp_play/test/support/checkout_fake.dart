@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:krp_play/models/booking.dart';
+import 'package:krp_play/models/checkout_recovery.dart';
 import 'package:krp_play/screens/facilities_screen.dart';
 import 'package:krp_play/services/booking_service.dart';
 
@@ -13,6 +14,26 @@ class CheckoutFake extends BookingService {
   bool availabilityFails = false;
   final occupied = <Booking>[];
   List<Booking> submitted = [];
+
+  @override
+  Future<List<Map<String, dynamic>>> getOperatingSchedules() async => [
+    for (var day = 0; day < 7; day++)
+      for (final window in [
+        if (day == 0 || day == 6) ['10:00:00', '13:00:00'],
+        if (day == 0 || day == 6)
+          ['15:00:00', '19:00:00']
+        else
+          ['17:00:00', '19:00:00'],
+        ['21:00:00', '23:00:00'],
+      ])
+        {
+          'day_of_week': day,
+          'start_time': window[0],
+          'end_time': window[1],
+          'slot_minutes': 60,
+          'is_active': true,
+        },
+  ];
 
   @override
   Future<List<Map<String, dynamic>>> getFacilities() async => [
@@ -36,23 +57,28 @@ class CheckoutFake extends BookingService {
     submitted = List<Booking>.from(cart);
     if (error is PostgrestException) {
       final item = cart.first;
-      occupied.add(Booking(
-        id: 'other-user-booking',
-        userId: 'other-user',
-        facilityName: item.facilityName,
-        date: item.date,
-        timeSlots: List<String>.from(item.timeSlots as List),
-        pricePerSession: item.pricePerSession,
-        totalPrice: item.totalPrice,
-        status: 'confirmed',
-      ));
+      occupied.add(
+        Booking(
+          id: 'other-user-booking',
+          userId: 'other-user',
+          facilityName: item.facilityName,
+          date: item.date,
+          timeSlots: List<String>.from(item.timeSlots as List),
+          pricePerSession: item.pricePerSession,
+          totalPrice: item.totalPrice,
+          status: 'confirmed',
+        ),
+      );
     }
     if (error != null) throw error!;
     return pending?.future ??
         Future.value({
           'id': 'test-order',
           'reference': 'KRP-test',
-          'total_amount': cart.fold<num>(0, (sum, item) => sum + (item.totalPrice as num)),
+          'total_amount': cart.fold<num>(
+            0,
+            (sum, item) => sum + (item.totalPrice as num),
+          ),
           'status': 'pending_payment',
           'payment_deadline': DateTime.now()
               .add(const Duration(minutes: 10))
@@ -60,8 +86,22 @@ class CheckoutFake extends BookingService {
         });
   }
 
+  bool confirmImmediately = false;
+
+  @override
+  Future<CheckoutRecovery?> getCheckoutForRecovery({String? bookingId}) async =>
+      null;
+
   @override
   Future<Map<String, dynamic>> createHitpayPayment(String bookingId) async {
+    if (confirmImmediately) {
+      return {
+        'paymentUrl': null,
+        'paymentRequestId': 'sandbox-request',
+        'bookingStatus': 'confirmed',
+        'currency': 'MYR',
+      };
+    }
     return {
       'paymentUrl':
           'https://securecheckout.sandbox.hit-pay.com/payment-request/test/checkout',
@@ -87,7 +127,11 @@ Future<void> tapText(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> openPayment(WidgetTester tester, CheckoutFake fake, {bool addDart = false}) async {
+Future<void> openPayment(
+  WidgetTester tester,
+  CheckoutFake fake, {
+  bool addDart = false,
+}) async {
   tester.view.physicalSize = const Size(1200, 1200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -115,4 +159,18 @@ Future<void> openPayment(WidgetTester tester, CheckoutFake fake, {bool addDart =
     isEmpty,
     reason: 'Cart and method selection do not acquire a hold',
   );
+}
+
+void checkoutTestWidgets(String description, WidgetTesterCallback body) {
+  testWidgets(description, (tester) async {
+    try {
+      await body(tester);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 51));
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pump();
+    }
+  });
 }

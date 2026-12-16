@@ -1,3 +1,5 @@
+const { acquireBillClaim, finishBillClaim, markBillUncertain } = require('./payment_bill_guard');
+const { cancelPendingBooking } = require('./cancel_booking');
 require('dotenv').config();
 const crypto = require('crypto');
 const express = require('express');
@@ -152,6 +154,7 @@ function isValidBillplzSignature(params) {
 // The amount is read from the booking created by reserve_cart
 // (database/atomic_checkout.sql); the client only sends which booking to pay.
 app.post('/api/create-payment', async (req, res) => {
+    let claimedBookingId;
     try {
         const user = await getUserFromRequest(req);
         if (!user) return res.status(401).json({ error: 'Not signed in' });
@@ -209,17 +212,40 @@ app.post('/api/create-payment', async (req, res) => {
             try {
                 const { data: bill } = await axios.get(`${BILLPLZ_API_BASE_URL}/bills/${reserved.billplz_id}`, {
                     auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
+                    timeout: 15000,
                 });
                 if (bill.state === 'due' && Number(bill.amount) === amountCents) {
+                    try {
+                        await finishBillClaim(supabase, booking.id, bill);
+                    } catch (claimError) {
+                        console.warn('Bill claim was not updated:', claimError.message);
+                    }
                     return res.status(200).json({ paymentUrl: bill.url, billId: bill.id });
                 }
             } catch (lookupError) {
                 console.warn(`⚠️ Could not reuse bill ${reserved.billplz_id}:`, lookupError.response?.data || lookupError.message);
+                throw lookupError;
             }
+            throw new Error('Existing bill needs payment status verification');
         }
         if (reserved?.action !== 'create' || !reserved.payment_id) {
             return res.status(409).json({ error: 'This booking already has another payment.' });
         }
+
+        let claim;
+        try {
+            claim = await acquireBillClaim(supabase, booking.id);
+        } catch (claimError) {
+            await supabase.rpc('abandon_billplz_payment', { p_payment_id: reserved.payment_id });
+            throw claimError;
+        }
+        if (!claim.acquired) {
+            if (claim.state === 'ready' && claim.payment_url && claim.billplz_id) {
+                return res.status(200).json({ paymentUrl: claim.payment_url, billId: claim.billplz_id });
+            }
+            return res.status(409).json({ error: 'Payment creation is pending verification. Check payment status before retrying.' });
+        }
+        claimedBookingId = booking.id;
 
         const { data: profile } = await supabase
             .from('profiles')
@@ -242,6 +268,7 @@ app.post('/api/create-payment', async (req, res) => {
         try {
             response = await axios.post(`${BILLPLZ_API_BASE_URL}/bills`, params, {
                 auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
+                timeout: 15000,
             });
         } catch (createError) {
             await supabase.rpc('abandon_billplz_payment', { p_payment_id: reserved.payment_id });
@@ -256,14 +283,122 @@ app.post('/api/create-payment', async (req, res) => {
         });
         if (linkError || linked !== 'linked') {
             console.error('❌ [SUPABASE ERROR]:', linkError?.message || linked);
-            return res.status(500).json({ error: 'Could not record payment' });
+            throw new Error('Could not record payment; needs reconciliation');
         }
 
+        await finishBillClaim(supabase, booking.id, { id: billplzId, url: paymentUrl });
         console.log(`✅ Bill ${billplzId} created for booking ${booking.id}`);
         res.status(200).json({ paymentUrl, billId: billplzId });
     } catch (error) {
+        if (claimedBookingId) await markBillUncertain(supabase, claimedBookingId);
         console.error('❌ [CREATE PAYMENT ERROR]:', error.response?.data || error.message);
         res.status(502).json({ error: 'Payment creation failed' });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Cancel a pending payment and release the held slots immediately
+// ---------------------------------------------------------------------------
+app.post('/api/cancel-payment/:bookingId', async (req, res) => {
+    try {
+        const user = await getUserFromRequest(req);
+        if (!user) return res.status(401).json({ error: 'Not signed in' });
+
+        const { bookingId } = req.params;
+        if (!bookingId) return res.status(400).json({ error: 'Missing bookingId' });
+
+        const { data: booking, error: bookingError } = await supabase
+            .from('bookings')
+            .select('id, user_id, booking_reference, status')
+            .eq('id', bookingId)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+        if (bookingError) {
+            console.error('❌ [SUPABASE ERROR]:', bookingError.message);
+            return res.status(500).json({ error: 'Could not load booking' });
+        }
+        if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+        if (booking.status === 'confirmed') {
+            return res.status(409).json({ error: 'This booking is already paid and confirmed.' });
+        }
+        // 'cancelled' continues so a retry can finish an interrupted release.
+        if (booking.status !== 'pending_payment' && booking.status !== 'cancelled') {
+            return res.status(200).json({ cancelled: true, status: booking.status });
+        }
+
+        // Check any pending Billplz bill first so we never cancel a bill
+        // that the student already paid in another tab.
+        const { data: pendingPayments } = await supabase
+            .from('payments')
+            .select('id, billplz_id, status')
+            .eq('booking_id', booking.id)
+            .eq('status', 'pending');
+
+        for (const p of pendingPayments || []) {
+            if (!p.billplz_id) continue;
+            try {
+                const { data: bill } = await axios.get(
+                    `${BILLPLZ_API_BASE_URL}/bills/${p.billplz_id}`,
+                    billplzAuth,
+                );
+                if (bill.paid) {
+                    const { data: tx } = await axios.get(
+                        `${BILLPLZ_API_BASE_URL}/bills/${bill.id}/transactions`,
+                        billplzAuth,
+                    );
+                    const done = (tx.transactions || []).find((t) => t.status === 'completed');
+                    const { data: result, error: rpcError } = await supabase.rpc('confirm_billplz_payment', {
+                        p_billplz_id: bill.id,
+                        p_paid_cents: Number(bill.paid_amount),
+                        p_paid_at: done?.completed_at ? new Date(done.completed_at).toISOString() : new Date().toISOString(),
+                        p_transaction_ref: done?.id || bill.id,
+                    });
+                    if (rpcError) throw rpcError;
+                    logPaymentResult(bill.id, result, bill.paid_amount);
+                    if (result === 'confirmed' || result === 'confirmed_late') {
+                        sendConfirmationEmailForBill(bill.id);
+                    }
+                    if (['confirmed', 'confirmed_late', 'already_paid'].includes(result)
+                        && booking.status === 'pending_payment') {
+                        return res.status(409).json({
+                            error: 'Payment was already completed on Billplz. Your booking is confirmed!',
+                            bookingStatus: 'confirmed',
+                        });
+                    }
+                    return res.status(409).json({
+                        error: result === 'refund_required'
+                            ? 'Payment was received but the booking could not be kept. A refund has been opened.'
+                            : 'Payment was received but needs checking. Please contact KRP.',
+                    });
+                }
+                if (bill.state === 'due') {
+                    await axios.delete(`${BILLPLZ_API_BASE_URL}/bills/${bill.id}`, billplzAuth);
+                    console.log(`🗑️ Closed Billplz bill ${bill.id} after user cancelled booking ${booking.id}.`);
+                }
+            } catch (billErr) {
+                console.warn(`⚠️ Could not close Billplz bill ${p.billplz_id}:`, billErr.response?.data || billErr.message);
+            }
+        }
+
+        // Payment may have been confirmed since we read the booking above.
+        const finalStatus = await cancelPendingBooking(supabase, booking.id, user.id);
+        if (finalStatus === 'confirmed') {
+            return res.status(409).json({
+                error: 'Payment was completed while cancelling. Your booking is confirmed!',
+                bookingStatus: 'confirmed',
+            });
+        }
+        if (finalStatus !== 'cancelled') {
+            return res.status(200).json({ cancelled: true, status: finalStatus });
+        }
+
+        console.log(`🚫 Student ${user.id} cancelled pending booking ${booking.booking_reference} (${booking.id}).`);
+        return res.status(200).json({ cancelled: true, status: 'cancelled' });
+    } catch (error) {
+        console.error('❌ [CANCEL PAYMENT ERROR]:', error.message);
+        return res.status(500).json({ error: 'Could not cancel payment' });
     }
 });
 

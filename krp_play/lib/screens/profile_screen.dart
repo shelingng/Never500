@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
@@ -5,7 +6,15 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/booking.dart';
+import '../models/booking_order.dart';
+import '../models/refund_policy.dart';
+import '../models/student_category.dart';
 import '../services/booking_service.dart';
+import '../widgets/booking_history.dart';
+import '../widgets/pull_to_refresh.dart';
+import '../widgets/refund_card.dart';
+import '../widgets/report_status.dart';
+import '../widgets/student_refund_list.dart';
 
 part 'profile_sections.dart';
 
@@ -23,6 +32,7 @@ class ProfileScreen extends StatefulWidget {
   final String? category;
   final int initialTab;
   final bool navigationSection;
+  final BookingService? bookingService; // overridable for tests
 
   const ProfileScreen({
     super.key,
@@ -33,6 +43,7 @@ class ProfileScreen extends StatefulWidget {
     this.category,
     this.initialTab = 0,
     this.navigationSection = false,
+    this.bookingService,
   });
 
   @override
@@ -42,11 +53,8 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends _ProfileSectionsState {
   late int _tab = widget.initialTab;
   bool _editing = false, _verified = false;
-  bool _loadingBookings = true;
-  @override
-  bool get _isLoadingBookings => _loadingBookings;
-  
-  String _category = 'KRP Student';
+
+  String _category = StudentCategory.notSetLabel;
   final _name = TextEditingController();
   final _contact = TextEditingController();
   final _matric = TextEditingController();
@@ -54,6 +62,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
   final _confirm = TextEditingController();
 
   List<Booking> _cachedBookings = [];
+  Timer? _studentRefundTimer;
 
   @override
   void initState() {
@@ -61,10 +70,16 @@ class _ProfileScreenState extends _ProfileSectionsState {
     _name.text = widget.fullName ?? 'Ng She Ling';
     _contact.text = widget.contact ?? '';
     _matric.text = widget.matric ?? '';
-    _category = widget.category ?? 'KRP Student';
+    // SCRUM-38: show the label for the stored value; never assume KRP.
+    _category = StudentCategory.labelFor(widget.category);
 
     _loadLiveBookings();
     _loadLiveReports();
+    _studentRefundTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _tab == 2) {
+        setState(() {});
+      }
+    });
   }
 
   _loadLiveBookings() async {
@@ -76,63 +91,78 @@ class _ProfileScreenState extends _ProfileSectionsState {
           final date = a.date.compareTo(b.date);
           return date == 0 ? _start(a).compareTo(_start(b)) : date;
         });
-        _loadingBookings = false;
       });
     }
   }
 
   void _loadLiveReports() async {
     try {
-      final results = await BookingService().getUserReports();
+      final results = await _service.getUserReports();
       if (mounted) {
         setState(() {
           _reports.clear();
 
-          _reports.addAll(results.map((row) {
-            String facilityName = 'General inquiry';
-            if (row['related_booking_id'] != null) {
-              try {
-                facilityName = _bookings
-                    .firstWhere((b) => b.id == row['related_booking_id'])
-                    .facilityName;
-              } catch (_) {
-                facilityName = 'Linked Booking';
-              }
-            }
+          _reports.addAll(
+            results
+                .map((row) {
+                  String facilityName = 'General inquiry';
+                  if (row['related_booking_id'] != null) {
+                    try {
+                      facilityName = _bookings
+                          .firstWhere((b) => b.id == row['related_booking_id'])
+                          .facilityName;
+                    } catch (_) {
+                      facilityName = 'Linked Booking';
+                    }
+                  }
 
-            String uiCategory = 'Other';
-            if (row['category'] == 'booking_issue') uiCategory = 'Booking Issue';
-            if (row['category'] == 'payment_issue') uiCategory = 'Payment Issue';
-            if (row['category'] == 'facility_problem') {
-              uiCategory = 'Facility Problem';
-            }
-            if (row['category'] == 'account_issue') uiCategory = 'Account Issue';
+                  String uiCategory = 'Other';
+                  if (row['category'] == 'booking_issue')
+                    uiCategory = 'Booking Issue';
+                  if (row['category'] == 'payment_issue')
+                    uiCategory = 'Payment Issue';
+                  if (row['category'] == 'facility_problem') {
+                    uiCategory = 'Facility Problem';
+                  }
+                  if (row['category'] == 'account_issue')
+                    uiCategory = 'Account Issue';
 
-            final createdAt = row['created_at'] != null
-                ? DateTime.parse(row['created_at'].toString()).toLocal()
-                : DateTime.now();
+                  final createdAt = row['created_at'] != null
+                      ? DateTime.parse(row['created_at'].toString()).toLocal()
+                      : DateTime.now();
 
-            final desc = (row['description'] ?? '').toString();
-            final subj = (row['subject'] ?? '').toString().trim();
+                  final desc = (row['description'] ?? '').toString();
+                  final subj = (row['subject'] ?? '').toString().trim();
 
-            return _LocalReport(
-              id: row['report_reference'] ??
-                  row['id'].toString().substring(0, 8),
-              category: uiCategory,
-              title: subj.isNotEmpty ? subj : 'Facility report',
-              facility: facilityName,
-              dateTime: '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
-              description: desc,
-              photos: prototypePhotoCache[desc] ?? const [],
-              status: row['status'] == 'submitted'
-                  ? 'Submitted'
-                  : row['status'] == 'under_review'
-                      ? 'Under Review'
-                      : row['status'] == 'resolved'
-                          ? 'Resolved'
-                          : 'Rejected',
-            );
-          }).toList().cast<_LocalReport>());
+                  return _LocalReport(
+                    id:
+                        row['report_reference'] ??
+                        row['id'].toString().substring(0, 8),
+                    category: uiCategory,
+                    title: subj.isNotEmpty ? subj : 'Facility report',
+                    facility: facilityName,
+                    dateTime:
+                        '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
+                    description: desc,
+                    adminResponse: (row['admin_response'] ?? '')
+                        .toString()
+                        .trim(),
+                    respondedAt: DateTime.tryParse(
+                      (row['reviewed_at'] ?? '').toString(),
+                    ),
+                    photos: prototypePhotoCache[desc] ?? const [],
+                    status: row['status'] == 'submitted'
+                        ? 'Submitted'
+                        : row['status'] == 'under_review'
+                        ? 'Under Review'
+                        : row['status'] == 'resolved'
+                        ? 'Resolved'
+                        : 'Rejected',
+                  );
+                })
+                .toList()
+                .cast<_LocalReport>(),
+          );
 
           _isLoadingReports = false;
         });
@@ -149,6 +179,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
   @override
   void dispose() {
+    _studentRefundTimer?.cancel();
     _name.dispose();
     _contact.dispose();
     _matric.dispose();
@@ -162,272 +193,279 @@ class _ProfileScreenState extends _ProfileSectionsState {
     if (widget.navigationSection) {
       return ColoredBox(
         color: const Color(0xFFF4F6F4),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-          children: [
-            if (widget.initialTab == 0) ...[
-              _header(),
-              const SizedBox(height: 20),
-              _personalDetails(),
-            ],
-            if (widget.initialTab == 1) ...[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _tabButton('Bookings', 1),
-                    _tabButton('Refund status', 2),
-                  ],
+        child: PullToRefresh(
+          onRefresh: _refreshSection,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
+            children: [
+              if (widget.initialTab == 0) ...[
+                _header(),
+                const SizedBox(height: 20),
+                _personalDetails(),
+              ],
+              if (widget.initialTab == 1) ...[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _tabButton('Bookings', 1),
+                      _tabButton('Refund status', 2),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              if (_tab == 1) _myBookings(),
-              if (_tab == 2) _refundRequests(),
+                const SizedBox(height: 20),
+                if (_tab == 1) _myBookings(),
+                if (_tab == 2) _refundRequests(),
+              ],
+              if (widget.initialTab == 3) _myReports(),
             ],
-            if (widget.initialTab == 3) _myReports(),
-          ],
+          ),
         ),
       );
     }
     return ColoredBox(
       color: const Color(0xFFF4F6F4),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-        children: [
-          _header(),
-          const SizedBox(height: 18),
-          SizedBox(
-            height: 44,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _tabButton('Personal details', 0),
-                  _tabButton('My bookings', 1),
-                  _tabButton('Refund status', 2),
-                  _tabButton('My reports', 3),
-                ],
+      child: PullToRefresh(
+        onRefresh: _refreshSection,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+          children: [
+            _header(),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 44,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _tabButton('Personal details', 0),
+                    _tabButton('My bookings', 1),
+                    _tabButton('Refund status', 2),
+                    _tabButton('My reports', 3),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          if (_tab == 0) _personalDetails(),
-          if (_tab == 1) _myBookings(),
-          if (_tab == 2) _refundRequests(),
-          if (_tab == 3) _myReports(),
-        ],
+            const SizedBox(height: 16),
+            if (_tab == 0) _personalDetails(),
+            if (_tab == 1) _myBookings(),
+            if (_tab == 2) _refundRequests(),
+            if (_tab == 3) _myReports(),
+          ],
+        ),
       ),
     );
   }
 
   Widget _header() => Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: const Color(0xFF23433A),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: const Color(0xFF23433A),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: _lime,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    _name.text
-                        .trim()
-                        .split(RegExp(r'\s+'))
-                        .where((part) => part.isNotEmpty)
-                        .take(2)
-                        .map((part) => part[0].toUpperCase())
-                        .join(),
-                    style: const TextStyle(
-                      color: _green,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 20,
-                    ),
-                  ),
+            Container(
+              width: 64,
+              height: 64,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _lime,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _name.text
+                    .trim()
+                    .split(RegExp(r'\s+'))
+                    .where((part) => part.isNotEmpty)
+                    .take(2)
+                    .map((part) => part[0].toUpperCase())
+                    .join(),
+                style: const TextStyle(
+                  color: _green,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20,
                 ),
-                const Spacer(),
-                OutlinedButton(
-                  onPressed: () => setState(() {
-                    _tab = 0;
-                    _editing = true;
-                  }),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white70),
-                  ),
-                  child: const Text('Edit profile'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'STUDENT ACCOUNT',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 11,
-                letterSpacing: 1.1,
               ),
             ),
-            const SizedBox(height: 5),
-            Text(
-              _name.text,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
+            const Spacer(),
+            OutlinedButton(
+              onPressed: () => setState(() {
+                _tab = 0;
+                _editing = true;
+              }),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white70),
               ),
+              child: const Text('Edit profile'),
             ),
-            const SizedBox(height: 4),
-            Text(_category, style: const TextStyle(color: Colors.white70)),
           ],
         ),
-      );
-
-  Widget _tabButton(String title, int index, [String? badge]) => InkWell(
-        onTap: () {
-          setState(() {
-            _tab = index;
-            _editing = false;
-            if (index == 1) {
-              _loadingBookings = true;
-              _loadLiveBookings();
-            }
-            if (index == 3) {
-              _isLoadingReports = true;
-              _loadLiveReports();
-            }
-          });
-        },
-        child: Container(
-          margin: const EdgeInsets.only(right: 20),
-          decoration: BoxDecoration(
-            color: _tab == index ? _lime : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: _tab == index ? _green : _muted,
-                  fontWeight: _tab == index ? FontWeight.bold : FontWeight.normal,
-                ),
-              ),
-              if (badge != null) ...[
-                const SizedBox(width: 5),
-                CircleAvatar(
-                  radius: 9,
-                  backgroundColor: const Color(0xFFE8F1EB),
-                  child: Text(
-                    badge,
-                    style: const TextStyle(fontSize: 10, color: _green),
-                  ),
-                ),
-              ],
-            ],
+        const SizedBox(height: 16),
+        const Text(
+          'STUDENT ACCOUNT',
+          style: TextStyle(
+            color: Colors.white70,
+            fontSize: 11,
+            letterSpacing: 1.1,
           ),
         ),
-      );
+        const SizedBox(height: 5),
+        Text(
+          _name.text,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(_category, style: const TextStyle(color: Colors.white70)),
+      ],
+    ),
+  );
+
+  Widget _tabButton(String title, int index, [String? badge]) => InkWell(
+    onTap: () {
+      setState(() {
+        _tab = index;
+        _editing = false;
+        if (index == 1) {
+          _loadLiveBookings();
+        }
+        if (index == 3) {
+          _isLoadingReports = true;
+          _loadLiveReports();
+        }
+      });
+    },
+    child: Container(
+      margin: const EdgeInsets.only(right: 20),
+      decoration: BoxDecoration(
+        color: _tab == index ? _lime : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              color: _tab == index ? _green : _muted,
+              fontWeight: _tab == index ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          if (badge != null) ...[
+            const SizedBox(width: 5),
+            CircleAvatar(
+              radius: 9,
+              backgroundColor: const Color(0xFFE8F1EB),
+              child: Text(
+                badge,
+                style: const TextStyle(fontSize: 10, color: _green),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
 
   Widget _personalDetails() => _card(
-        color: _editing ? Colors.white : const Color(0xFF23433A),
-        child: _editing
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Personal details',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 16),
-                  _input(_name, 'Full name', Icons.person_outline),
-                  _input(
-                    _contact,
-                    'Contact number',
-                    Icons.phone_outlined,
-                    keyboard: TextInputType.phone,
-                  ),
-                  _input(_matric, 'Matric number', Icons.badge_outlined),
-                  TextFormField(
-                    initialValue: _category,
-                    readOnly: true,
-                    enabled: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Student category (Managed by Admin)',
-                      prefixIcon: Icon(Icons.school_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    initialValue: widget.email,
-                    readOnly: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Email address',
-                      prefixIcon: Icon(Icons.email_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _input(_password, 'Password', Icons.lock_outline, obscure: true),
-                  _input(
-                    _confirm,
-                    'Confirm password',
-                    Icons.lock_outline,
-                    obscure: true,
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _verified,
-                    onChanged: (value) =>
-                        setState(() => _verified = value ?? false),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text(
-                      'I confirm that the information provided is accurate.',
-                      style: TextStyle(fontSize: 13),
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: _saveProfile,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _lime,
-                      foregroundColor: _green,
-                      minimumSize: const Size.fromHeight(50),
-                    ),
-                    child: const Text('Save profile'),
-                  ),
-                ],
-              )
-            : Column(
-                children: [
-                  _info(Icons.person_outline, 'Full Name', _name.text),
-                  _info(
-                    Icons.phone_outlined,
-                    'Contact',
-                    _contact.text.isEmpty ? 'Not provided' : _contact.text,
-                  ),
-                  _info(
-                    Icons.badge_outlined,
-                    'Matric',
-                    _matric.text.isEmpty ? 'Not provided' : _matric.text,
-                  ),
-                  _info(Icons.school_outlined, 'Category', _category),
-                  _info(Icons.email_outlined, 'Email', widget.email),
-                ],
+    color: _editing ? Colors.white : const Color(0xFF23433A),
+    child: _editing
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Personal details',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
-      );
+              const SizedBox(height: 16),
+              _input(_name, 'Full name', Icons.person_outline),
+              _input(
+                _contact,
+                'Contact number',
+                Icons.phone_outlined,
+                keyboard: TextInputType.phone,
+              ),
+              _input(_matric, 'Matric number', Icons.badge_outlined),
+              TextFormField(
+                initialValue: _category,
+                readOnly: true,
+                enabled: false,
+                decoration: const InputDecoration(
+                  labelText: 'Student category (Managed by Admin)',
+                  prefixIcon: Icon(Icons.school_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const SizedBox(height: 12),
+              TextFormField(
+                initialValue: widget.email,
+                readOnly: true,
+                decoration: const InputDecoration(
+                  labelText: 'Email address',
+                  prefixIcon: Icon(Icons.email_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _input(_password, 'Password', Icons.lock_outline, obscure: true),
+              _input(
+                _confirm,
+                'Confirm password',
+                Icons.lock_outline,
+                obscure: true,
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _verified,
+                onChanged: (value) =>
+                    setState(() => _verified = value ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text(
+                  'I confirm that the information provided is accurate.',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+              FilledButton(
+                onPressed: _saveProfile,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _lime,
+                  foregroundColor: _green,
+                  minimumSize: const Size.fromHeight(50),
+                ),
+                child: const Text('Save profile'),
+              ),
+            ],
+          )
+        : Column(
+            children: [
+              _info(Icons.person_outline, 'Full Name', _name.text),
+              _info(
+                Icons.phone_outlined,
+                'Contact',
+                _contact.text.isEmpty ? 'Not provided' : _contact.text,
+              ),
+              _info(
+                Icons.badge_outlined,
+                'Matric',
+                _matric.text.isEmpty ? 'Not provided' : _matric.text,
+              ),
+              _info(Icons.school_outlined, 'Category', _category),
+              _info(Icons.email_outlined, 'Email', widget.email),
+            ],
+          ),
+  );
 
   void _saveProfile() async {
     if (!_verified) {
@@ -447,11 +485,14 @@ class _ProfileScreenState extends _ProfileSectionsState {
         return;
       }
 
-      await supabase.from('profiles').update({
-        'full_name': _name.text.trim(),
-        'phone_number': _contact.text.trim(),
-        'matric_number': _matric.text.trim(),
-      }).eq('id', user.id);
+      await supabase
+          .from('profiles')
+          .update({
+            'full_name': _name.text.trim(),
+            'phone_number': _contact.text.trim(),
+            'matric_number': _matric.text.trim(),
+          })
+          .eq('id', user.id);
 
       setState(() => _editing = false);
       _message('Profile updated successfully in database!');
@@ -466,182 +507,43 @@ class _ProfileScreenState extends _ProfileSectionsState {
     IconData icon, {
     bool obscure = false,
     TextInputType? keyboard,
-  }) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: TextFormField(
-          controller: controller,
-          obscureText: obscure,
-          keyboardType: keyboard,
-          decoration: InputDecoration(
-            labelText: label,
-            labelStyle: const TextStyle(color: _muted),
-            prefixIconColor: _lime,
-            enabledBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: _divider),
-            ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: _lime, width: 2),
-            ),
-            hintStyle: const TextStyle(color: _muted),
-            prefixIcon: Icon(icon),
-            border: const OutlineInputBorder(
-              borderSide: BorderSide(color: _divider),
-            ),
-          ),
-          style: const TextStyle(color: _green),
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextFormField(
+      controller: controller,
+      obscureText: obscure,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: _muted),
+        prefixIconColor: _lime,
+        enabledBorder: const OutlineInputBorder(
+          borderSide: BorderSide(color: _divider),
         ),
-      );
+        focusedBorder: const OutlineInputBorder(
+          borderSide: BorderSide(color: _lime, width: 2),
+        ),
+        hintStyle: const TextStyle(color: _muted),
+        prefixIcon: Icon(icon),
+        border: const OutlineInputBorder(
+          borderSide: BorderSide(color: _divider),
+        ),
+      ),
+      style: const TextStyle(color: _green),
+    ),
+  );
 
-  Widget _myBookings() {
-    if (_isLoadingBookings) {
-      return const Padding(
-        padding: EdgeInsets.all(40),
-        child: Center(child: CircularProgressIndicator(color: _green)),
-      );
-    }
+  // SCRUM-48: saved orders with every session and payment, grouped into
+  // upcoming / pending / past / cancelled (lib/widgets/booking_history.dart).
+  final _history = GlobalKey<BookingHistoryViewState>();
 
-    final bookings = _bookings;
-    if (bookings.isEmpty) {
-      return _empty(
-        Icons.calendar_month_outlined,
-        'No bookings yet',
-        'Your facility bookings will appear here.',
-      );
-    }
-    return Column(children: bookings.map(_bookingCard).toList());
+  Widget _myBookings() => BookingHistoryView(key: _history);
+
+  /// Pull down: reload what this page shows.
+  Future<void> _refreshSection() async {
+    if (_tab == 3) return _fetchLiveReports();
+    await _history.currentState?.reload();
+    await _loadLiveBookings();
+    if (mounted) setState(() {}); // the refund list loads again
   }
-
-  Widget _bookingCard(Booking booking) => _card(
-        margin: const EdgeInsets.only(bottom: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 54,
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                color: _pale,
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    '${booking.date.day}',
-                    style: const TextStyle(
-                      color: _green,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    _month(booking.date.month),
-                    style: const TextStyle(
-                      color: _green,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _badge(booking.status.toUpperCase(), _pale, _green),
-                  const SizedBox(height: 8),
-                  Text(
-                    booking.facilityName,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    '${booking.date.day} ${_month(booking.date.month)} ${booking.date.year} • ${_bookingTime(booking)}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: _green,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Booking ID: ${booking.id}',
-                    style: const TextStyle(color: Colors.black54, fontSize: 11),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    'RM ${booking.totalPrice.toStringAsFixed(2)}',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  TextButton(
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (dialogContext) => AlertDialog(
-                        title: const Text('Booking details'),
-                        content: SizedBox(
-                          width: 420,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  booking.facilityName,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: _green,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Date: ${booking.date.day} '
-                                  '${_month(booking.date.month)} '
-                                  '${booking.date.year}',
-                                ),
-                                const SizedBox(height: 10),
-                                Text('Time: ${_bookingTime(booking)}'),
-                                const SizedBox(height: 10),
-                                SelectableText('Booking ID: ${booking.id}'),
-                                const SizedBox(height: 10),
-                                Text('Booking status: ${booking.status}'),
-                                const Divider(height: 28),
-                                Text(
-                                  'Total: RM ${booking.totalPrice.toStringAsFixed(2)}',
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: _green,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(dialogContext),
-                            child: const Text('Close'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(0, 28),
-                      alignment: Alignment.centerLeft,
-                    ),
-                    child: const Text('View details'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
 }

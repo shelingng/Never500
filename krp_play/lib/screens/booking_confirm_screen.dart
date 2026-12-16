@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/booking.dart';
 import 'payment_screen.dart';
+import '../models/refund_policy.dart';
 
 class BookingConfirmScreen extends StatelessWidget {
   final Booking booking;
@@ -192,7 +193,7 @@ class BookingConfirmScreen extends StatelessWidget {
                 Text(
                   '• Non-marking sports shoes are strictly required on all courts.\n'
                   '• Present your UTM Matric Card upon check-in at the counter.\n'
-                  '• Students cannot cancel bookings or request refunds. Eligible refunds for management-related facility unavailability are handled by KRP Management.',
+                  '• $studentRefundPolicy',
                   style: TextStyle(
                     fontSize: 12,
                     color: Colors.grey.shade700,

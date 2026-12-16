@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -6,6 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/booking.dart';
+import '../models/booking_order.dart';
+import '../models/checkout_recovery.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class ReportPhotoUpload {
   final String name;
@@ -22,7 +27,11 @@ class PaymentException implements Exception {
 }
 
 class BookingService {
-  SupabaseClient get _supabase => Supabase.instance.client;
+  /// Tests pass their own [client]; the app uses the shared one.
+  BookingService({SupabaseClient? client}) : _client = client;
+
+  final SupabaseClient? _client;
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
 
   static const String reportBucket = 'report-attachments';
 
@@ -32,7 +41,13 @@ class BookingService {
 
   bool get usesRealPayment => paymentBackendUrl.isNotEmpty;
 
-  createBillplzPayment(String bookingId) async {
+  // Free ngrok shows a "you are about to visit" page to browsers instead of
+  // forwarding the request; this header skips it. Other servers ignore it.
+  static const Map<String, String> _tunnelHeaders = {
+    'ngrok-skip-browser-warning': 'true',
+  };
+
+  Future<String> createBillplzPayment(String bookingId) async {
     final session = _supabase.auth.currentSession;
     if (session == null) throw const PaymentException('Sign in to pay.');
 
@@ -45,6 +60,7 @@ class BookingService {
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer ${session.accessToken}',
+              ..._tunnelHeaders,
             },
             body: jsonEncode({'bookingId': bookingId}),
           )
@@ -55,9 +71,9 @@ class BookingService {
       );
     }
 
-    Map<String, dynamic> body = {};
+    JsonMap body = {};
     try {
-      body = Map<String, dynamic>.from(jsonDecode(response.body) as Map);
+      body = JsonMap.from(jsonDecode(response.body) as Map);
     } catch (_) {}
 
     if (response.statusCode != 200 || body['paymentUrl'] == null) {
@@ -69,7 +85,7 @@ class BookingService {
     return body['paymentUrl'].toString();
   }
 
-  getPaymentStatus(String bookingId) async {
+  Future<JsonMap> getPaymentStatus(String bookingId) async {
     final session = _supabase.auth.currentSession;
     if (session == null) throw const PaymentException('Sign in to pay.');
 
@@ -79,7 +95,10 @@ class BookingService {
       response = await http
           .get(
             Uri.parse('$base/api/payment-status/$bookingId'),
-            headers: {'Authorization': 'Bearer ${session.accessToken}'},
+            headers: {
+              'Authorization': 'Bearer ${session.accessToken}',
+              ..._tunnelHeaders,
+            },
           )
           .timeout(const Duration(seconds: 30));
     } catch (_) {
@@ -88,9 +107,9 @@ class BookingService {
       );
     }
 
-    Map<String, dynamic> body = {};
+    JsonMap body = {};
     try {
-      body = Map<String, dynamic>.from(jsonDecode(response.body) as Map);
+      body = JsonMap.from(jsonDecode(response.body) as Map);
     } catch (_) {}
     if (response.statusCode != 200) {
       throw PaymentException(
@@ -101,12 +120,118 @@ class BookingService {
     return body;
   }
 
-  getFacilities() async {
+  Future<bool> cancelPendingBooking(String bookingId) async {
+    final session = _supabase.auth.currentSession;
+    final userId = checkoutUserId;
+    if (session == null || userId == null) {
+      throw const PaymentException('Sign in to cancel a booking.');
+    }
+
+    if (usesRealPayment) {
+      final base = paymentBackendUrl.replaceFirst(RegExp(r'/+$'), '');
+      final http.Response response;
+      try {
+        response = await http
+            .post(
+              Uri.parse('$base/api/cancel-payment/$bookingId'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${session.accessToken}',
+                ..._tunnelHeaders,
+              },
+            )
+            .timeout(const Duration(seconds: 30));
+      } catch (_) {
+        throw const PaymentException(
+          'Could not reach the payment server. Check that the backend and tunnel are running.',
+        );
+      }
+
+      JsonMap body = {};
+      try {
+        body = JsonMap.from(jsonDecode(response.body) as Map);
+      } catch (_) {}
+
+      if (response.statusCode != 200) {
+        throw PaymentException(
+          body['error']?.toString() ??
+              'Could not cancel payment (${response.statusCode}).',
+        );
+      }
+      return true;
+    }
+
+    final updatedRows = await _supabase
+        .from('bookings')
+        .update({'status': 'cancelled'})
+        .eq('id', bookingId)
+        .eq('user_id', userId)
+        .eq('status', 'pending_payment')
+        .select('id');
+
+    if ((updatedRows as List).isEmpty) return false;
+
+    try {
+      await _supabase
+          .from('booking_items')
+          .update({'status': 'cancelled'})
+          .eq('booking_id', bookingId);
+    } catch (_) {}
+
+    return true;
+  }
+
+  String? get checkoutUserId => _supabase.auth.currentUser?.id;
+
+  /// Always constrain recovery by the authenticated owner as well as RLS.
+  Future<CheckoutRecovery?> getCheckoutForRecovery({String? bookingId}) async {
+    final userId = checkoutUserId;
+    if (userId == null) return null;
+    var query = _supabase
+        .from('bookings')
+        .select(
+          '*, booking_items(price, status, '
+          'time_slots(slot_date, start_time, end_time, facilities(name))), '
+          'payments(status, payment_method, payment_gateway, '
+          'transaction_reference, billplz_id, paid_at, amount)',
+        )
+        .eq('user_id', userId)
+        .eq('is_demo', false);
+    if (bookingId != null) query = query.eq('id', bookingId);
+    final rows = await query
+        .order('created_at', ascending: false)
+        .order('id', ascending: false)
+        .limit(1);
+    if (checkoutUserId != userId) {
+      throw StateError('Account changed while loading checkout.');
+    }
+    if (rows.isEmpty) return null;
+    // Do not resurrect an older unpaid cart after a newer completed order.
+    final status = rows.first['status']?.toString().toLowerCase();
+    if (bookingId == null &&
+        status != 'pending_payment' &&
+        status != 'expired') {
+      return null;
+    }
+    return CheckoutRecovery.fromRow(JsonMap.from(rows.first));
+  }
+
+  Future<List<JsonMap>> getOperatingSchedules() async {
+    final rows = await _supabase
+        .from('operating_schedules')
+        .select('day_of_week, start_time, end_time, slot_minutes, is_active')
+        .eq('is_active', true)
+        .order('day_of_week')
+        .order('start_time');
+    return [for (final row in rows) JsonMap.from(row)];
+  }
+
+  Future<List<dynamic>> getFacilities() async {
     final response = await _supabase
         .from('facilities')
         .select()
         .eq('is_active', true);
-    return response;
+    return response as List<dynamic>;
   }
 
   static String newCheckoutRequestId() {
@@ -119,7 +244,7 @@ class BookingService {
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
-  reserveCart(
+  Future<JsonMap> reserveCart(
     List<Booking> cart, {
     required String requestId,
   }) async {
@@ -178,9 +303,16 @@ class BookingService {
     return 'Payment could not be started.';
   }
 
-  _checkout(
+  Future<JsonMap> demoPayCart(
     List<Booking> cart, {
     required String requestId,
+    required String method,
+  }) => _checkout(cart, requestId: requestId, demoMethod: method);
+
+  Future<JsonMap> _checkout(
+    List<Booking> cart, {
+    required String requestId,
+    String? demoMethod,
   }) async {
     if (_supabase.auth.currentUser == null) {
       throw StateError('Sign in to reserve a slot.');
@@ -197,9 +329,10 @@ class BookingService {
         )
         .toList();
     final result = await _supabase.rpc(
-      'reserve_cart',
+      demoMethod == null ? 'reserve_cart' : 'demo_pay_cart',
       params: {
         'p_request_id': requestId,
+        if (demoMethod != null) 'p_method': demoMethod,
         'p_items': items,
         'p_expected_total': cart.fold<num>(
           0,
@@ -207,27 +340,27 @@ class BookingService {
         ),
       },
     );
-    return Map<String, dynamic>.from(result as Map);
+    return JsonMap.from(result as Map);
   }
 
-  confirmPayment(
-    String bookingId,
-    num amount,
-    String method,
-  ) async {
+  Future<void> confirmPayment(String bookingId, num amount, String method) async {
     throw StateError(
       'Payment confirmation requires the verified server gateway.',
     );
   }
 
   static const _bookingItems =
-      'booking_items(price,status,time_slots(slot_date,start_time,facilities(name)))';
+      'booking_items(price, status, '
+      'time_slots(slot_date, start_time, end_time, facilities(name)))';
   static const _hitpayPayments =
-      'payments(status,paid_at,transaction_reference,billplz_id,hitpay_payment_request_id,hitpay_payment_method,payment_gateway,currency)';
+      'payments(status, payment_method, payment_gateway, paid_at, '
+      'transaction_reference, billplz_id, hitpay_payment_request_id, '
+      'hitpay_payment_method, currency, amount)';
   static const _legacyPayments =
-      'payments(status,paid_at,transaction_reference,billplz_id)';
+      'payments(status, payment_method, payment_gateway, paid_at, '
+      'transaction_reference, billplz_id, amount)';
 
-  getUserBookings() async {
+  Future<List<Booking>> getUserBookings() async {
     final user = _supabase.auth.currentUser;
     if (user == null) return <Booking>[];
     try {
@@ -236,7 +369,7 @@ class BookingService {
           .select('*, $_bookingItems, $_hitpayPayments')
           .eq('user_id', user.id)
           .order('created_at', ascending: false);
-      return _unpackBookings(response);
+      return _unpackBookings(response as List<dynamic>);
     } on PostgrestException catch (error) {
       if (!error.message.toLowerCase().contains('hitpay')) rethrow;
       final response = await _supabase
@@ -244,7 +377,58 @@ class BookingService {
           .select('*, $_bookingItems, $_legacyPayments')
           .eq('user_id', user.id)
           .order('created_at', ascending: false);
-      return _unpackBookings(response);
+      return _unpackBookings(response as List<dynamic>);
+    }
+  }
+
+  /// SCRUM-48: the signed-in student's own orders, newest first, each with
+  /// all its sessions and payments. RLS also limits the rows to this user.
+  Future<List<BookingOrder>> getMyOrders() async {
+    final user = _supabase.auth.currentUser;
+    if (user == null) throw StateError('Sign in to see your bookings.');
+    final rows = await _loadMyOrderRows(user.id);
+    // SCRUM-32: refunds are extra detail. If they cannot be read, the bookings
+    // are still shown; the Refund status tab reports its own errors.
+    final refunds = <String, List<JsonMap>>{};
+    try {
+      final refundRows = await _supabase
+          .from('refunds')
+          .select(
+            'booking_id, amount, status, reason, created_at, completed_at, '
+            'bookings!inner(user_id)',
+          )
+          .eq('bookings.user_id', user.id);
+      for (final r in refundRows) {
+        refunds.putIfAbsent(r['booking_id'].toString(), () => []).add(r);
+      }
+    } catch (_) {}
+    return [
+      for (final row in rows)
+        BookingOrder.fromRow({
+          ...JsonMap.from(row as Map),
+          'refunds': refunds[row['id'].toString()] ?? const [],
+        }),
+    ];
+  }
+
+  Future<List<dynamic>> _loadMyOrderRows(String userId) async {
+    const bookingColumns =
+        'id, booking_reference, status, total_amount, payment_deadline, '
+        'created_at, is_demo, facility_name, booking_date, start_time, '
+        '$_bookingItems, ';
+    try {
+      return await _supabase
+          .from('bookings')
+          .select('$bookingColumns$_hitpayPayments')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
+      return await _supabase
+          .from('bookings')
+          .select('$bookingColumns$_legacyPayments')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
     }
   }
 
@@ -335,10 +519,10 @@ class BookingService {
 
       final normalizedStatus =
           (stClean.contains('closed') || stClean.contains('maintenance'))
-              ? 'closed'
-              : (stClean == 'reserved' || stClean == 'pending_payment'
-                  ? 'reserved'
-                  : 'booked');
+          ? 'closed'
+          : (stClean == 'reserved' || stClean == 'pending_payment'
+                ? 'reserved'
+                : 'booked');
 
       if (idx == -1) {
         bookings.add(
@@ -369,28 +553,30 @@ class BookingService {
       }
     }
 
-    try {
-      final response = await _supabase.rpc(
-        'slot_availability',
-        params: {'p_date': dateStr},
+    // SCRUM-14: let a failure reach the calendar. Hiding it would return an
+    // empty list, which looks the same as "every session is available".
+    final response = await _supabase.rpc(
+      'slot_availability',
+      params: {'p_date': dateStr},
+    );
+    for (final r in (response as List)) {
+      final map = JsonMap.from(r as Map);
+      addOrUpgrade(
+        (map['facility_name'] ?? '').toString(),
+        (map['start_time'] ?? '').toString(),
+        (map['status'] ?? '').toString(),
       );
-      for (final r in (response as List)) {
-        final map = Map<String, dynamic>.from(r as Map);
-        addOrUpgrade(
-          (map['facility_name'] ?? '').toString(),
-          (map['start_time'] ?? '').toString(),
-          (map['status'] ?? '').toString(),
-        );
-      }
-    } catch (_) {}
+    }
 
     try {
       final bookingRows = await _supabase
           .from('bookings')
-          .select('id, facility_name, booking_date, start_time, status')
+          .select(
+            'id, facility_name, booking_date, start_time, status, booking_items(id)',
+          )
           .eq('booking_date', dateStr);
       for (final r in (bookingRows as List)) {
-        final row = Map<String, dynamic>.from(r as Map);
+        final row = JsonMap.from(r as Map);
         addOrUpgrade(
           (row['facility_name'] ?? '').toString(),
           (row['start_time'] ?? '').toString(),
@@ -425,7 +611,7 @@ class BookingService {
     (m) => ' ${m[1]!.padLeft(2, '0')}',
   );
 
-  createReport({
+  Future<JsonMap> createReport({
     required String category,
     String? bookingId,
     String? subject,
@@ -492,10 +678,10 @@ class BookingService {
       }
     }
 
-    return inserted;
+    return JsonMap.from(inserted);
   }
 
-  getUserReports() async {
+  Future<List<dynamic>> getUserReports() async {
     final user = _supabase.auth.currentUser;
     if (user == null) return [];
 
@@ -505,7 +691,7 @@ class BookingService {
         .eq('user_id', user.id)
         .order('created_at', ascending: false);
 
-    return response;
+    return response as List<dynamic>;
   }
 
   List<Booking> _unpackBookings(List<dynamic> response) {
@@ -538,7 +724,7 @@ class BookingService {
       };
       final groups = <String, List>{};
       for (final raw in (row['booking_items'] as List? ?? [])) {
-        final item = Map<String, dynamic>.from(raw as Map);
+        final item = JsonMap.from(raw as Map);
         final slot = item['time_slots'] as Map?;
         if (slot == null) continue;
         final facility =

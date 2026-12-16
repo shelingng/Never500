@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
+import '../../models/student_category.dart';
+import '../../models/booking_order.dart';
+import '../../services/admin_reservations_source.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/pull_to_refresh.dart';
 
 class AdminBookingsTab extends StatefulWidget {
-  const AdminBookingsTab({super.key});
+  final AdminReservationsSource? source;
+  final String initialSearch;
+
+  const AdminBookingsTab({super.key, this.source, this.initialSearch = ''});
 
   @override
   State<AdminBookingsTab> createState() => _AdminBookingsTabState();
@@ -10,12 +17,18 @@ class AdminBookingsTab extends StatefulWidget {
 
 class _AdminBookingsTabState extends State<AdminBookingsTab> {
   static const _green = Color(0xFF173F32);
-  final supabase = Supabase.instance.client;
+  late final AdminReservationsSource _source =
+      widget.source ?? SupabaseAdminReservationsSource();
 
   final _searchController = TextEditingController();
   String _selectedCategory = 'All Categories';
   String _selectedStatus = 'All Statuses';
   DateTime? _selectedDate;
+  String _selectedFacility = 'All Facilities';
+  String? _loadError;
+  int _loadVersion = 0;
+  int _pageIndex = 0;
+  static const _pageSize = 10;
 
   bool _isLoading = true;
   List _bookings = [];
@@ -25,42 +38,54 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
   @override
   void initState() {
     super.initState();
+    _searchController.text = widget.initialSearch;
     _fetchBookings();
-    _bookingsChannel = supabase
-        .channel('admin:bookings_tab')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'bookings',
-          callback: (_) {
-            if (mounted) _fetchBookings();
-          },
-        )
-        .subscribe();
+    if (widget.source == null) {
+      _bookingsChannel = Supabase.instance.client
+          .channel('admin:bookings_tab')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'bookings',
+            callback: (_) {
+              if (mounted) _fetchBookings();
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'payments',
+            callback: (_) {
+              if (mounted) _fetchBookings();
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'booking_items',
+            callback: (_) {
+              if (mounted) _fetchBookings();
+            },
+          )
+          .subscribe();
+    }
   }
 
   @override
   void dispose() {
     if (_bookingsChannel != null) {
-      supabase.removeChannel(_bookingsChannel!);
+      Supabase.instance.client.removeChannel(_bookingsChannel!);
     }
     _searchController.dispose();
     super.dispose();
   }
 
+  // SCRUM-38: shared mapping; walk-in members of the public keep "Public".
   String _normalizeCategoryLabel(dynamic rawCategory) {
+    final student = StudentCategory.parse(rawCategory);
+    if (student != null) return student.label;
     final c = (rawCategory?.toString() ?? '').trim().toLowerCase();
-    if (c == 'krp' || c == 'krp student') return 'KRP Student';
-    if (c == 'non_krp' ||
-        c == 'non-krp' ||
-        c == 'non-krp student' ||
-        c == 'non krp') {
-      return 'Non-KRP Student';
-    }
-    if (c == 'public') return 'Public';
-    return rawCategory?.toString().trim().isNotEmpty == true
-        ? rawCategory.toString().trim()
-        : 'Public';
+    return c == 'public' ? 'Public' : StudentCategory.notSetLabel;
   }
 
   String _normalizeStatusFilterValue(String rawStatus) {
@@ -118,7 +143,10 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
     );
 
     if (picked != null) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        _selectedDate = picked;
+        _pageIndex = 0;
+      });
     }
   }
 
@@ -136,177 +164,150 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
     return false;
   }
 
-  static const _reservationProfile =
-      'profiles!booking_user_id_fkey(full_name, matric_number, phone_number, student_category)';
-  static const _reservationPayments =
-      'payments(billplz_id, hitpay_payment_request_id, payment_gateway, hitpay_payment_method, status, transaction_reference)';
-
-  Future<dynamic> _loadReservationRows() async {
-    try {
-      return await supabase
-          .from('bookings')
-          .select('*, $_reservationProfile, $_reservationPayments')
-          .order('created_at', ascending: false);
-    } on PostgrestException catch (error) {
-      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
-      return await supabase
-          .from('bookings')
-          .select('*, $_reservationProfile')
-          .order('created_at', ascending: false);
-    }
-  }
-
   Future<void> _fetchBookings() async {
-    setState(() => _isLoading = true);
+    final version = ++_loadVersion;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
     try {
-      final response = await _loadReservationRows();
+      final response = await _source.loadAll();
+      if (!mounted || version != _loadVersion) return;
 
-      final mappedBookings = (response as List)
-          .map((r) => Map.from(r as Map))
+      final mapped = response
+          .map((r) => Map<String, dynamic>.from(r))
           .where((b) => !_isAdminEmptyClosureRow(b))
           .map((b) {
-            final p = b['profiles'] is Map
-                ? Map.from(b['profiles'] as Map)
-                : {};
-
-            final rawPayload = b['checkout_payload'];
-            Map? firstCartItem;
-            if (rawPayload is List &&
-                rawPayload.isNotEmpty &&
-                rawPayload.first is Map) {
-              firstCartItem = Map.from(rawPayload.first as Map);
-            }
-
-            final facility = (b['facility_name'] ??
-                    firstCartItem?['facility_name'] ??
-                    '')
-                .toString()
-                .trim();
-            final date = (b['booking_date'] ??
-                    firstCartItem?['booking_date'] ??
-                    firstCartItem?['date'] ??
-                    '')
-                .toString()
-                .trim();
-            String time =
-                (b['start_time'] ?? firstCartItem?['start_time'] ?? '')
-                    .toString()
-                    .trim();
-            if (time.isEmpty &&
-                firstCartItem?['start_times'] is List &&
-                (firstCartItem!['start_times'] as List).isNotEmpty) {
-              time = (firstCartItem['start_times'] as List).join(', ');
-            }
-
-            final rawAmount = b['total_amount'] ?? b['amount'];
-            double amount = 0;
-            if (rawAmount is num) {
-              amount = rawAmount.toDouble();
-            } else if (rawAmount is String) {
-              amount = double.tryParse(rawAmount) ?? 0;
-            }
-
-            final rawStatus = (b['status'] ?? 'Pending').toString().trim();
-            final isClosedByAdmin =
-                rawStatus.toLowerCase().startsWith('closed');
-            final displayStatus = isClosedByAdmin
-                ? 'Closed by Admin (${rawStatus.replaceFirst(RegExp(r'^closed\s*\(?|\)?$', caseSensitive: false), '').trim()})'
-                : rawStatus;
-
-            final lowerStat = rawStatus.toLowerCase();
-            final paymentStatus = isClosedByAdmin
-                ? 'Refund Required'
-                : (lowerStat == 'paid' ||
-                        lowerStat == 'confirmed' ||
-                        lowerStat == 'booked')
-                    ? 'Paid'
-                    : (lowerStat == 'expired' || lowerStat == 'cancelled')
-                        ? 'Unpaid'
-                        : 'Pending';
-
-            final rawId = (b['id'] ?? '').toString();
-            final shortId = rawId.length > 6
-                ? rawId.substring(0, 6).toUpperCase()
-                : rawId;
-            var payId = 'PAY-$shortId';
-            final rawPayments = b['payments'];
-            if (rawPayments is List) {
-              Map? chosen;
-              for (final raw in rawPayments) {
-                if (raw is! Map) continue;
-                if (raw['status']?.toString() == 'paid') {
-                  chosen = raw;
-                  break;
-                }
-                chosen ??= raw;
-              }
-              final hitpay = chosen?['hitpay_payment_request_id']?.toString();
-              final billplz = chosen?['billplz_id']?.toString();
-              if (hitpay != null && hitpay.isNotEmpty) {
-                payId = hitpay;
-              } else if (billplz != null && billplz.isNotEmpty) {
-                payId = billplz;
+            final order = BookingOrder.fromRow(b);
+            final profile = b['profiles'] is Map
+                ? b['profiles'] as Map
+                : const {};
+            final payments = b['payments'] as List? ?? const [];
+            final references = <String>{};
+            for (final payment in payments) {
+              for (final key in [
+                'transaction_reference',
+                'billplz_id',
+                'hitpay_payment_request_id',
+              ]) {
+                final value = payment[key]?.toString().trim() ?? '';
+                if (value.isNotEmpty) references.add(value);
               }
             }
+
+            final demo = order.isDemo || order.payments.any((p) => p.isDemo);
+            final paymentStatus = demo
+                ? 'Demo payment'
+                : order.payments.any((p) => p.isPaid)
+                ? 'Paid'
+                : order.payments.isEmpty
+                ? 'No payment record'
+                : order.payments.map((p) => p.status).toSet().join(', ');
+
+            final dates = order.sessions
+                .map((s) => _formatDateIso(s.date))
+                .toSet()
+                .toList();
+            final facilities = order.sessions
+                .map((s) => s.facilityName)
+                .toSet();
 
             return {
-              'id': rawId,
-              'ref': (b['booking_reference'] ?? '#KRP-$shortId').toString(),
-              'payId': payId,
-              'name': (firstCartItem?['student_name'] ??
-                      p['full_name'] ??
-                      'Walk-in / Unknown')
-                  .toString(),
-              'matric': (firstCartItem?['matric_number'] ??
-                      p['matric_number'] ??
-                      'N/A')
-                  .toString(),
-              'contact': (p['phone_number'] ?? 'Not provided').toString(),
+              'id': order.id,
+              'ref': order.reference,
+              'payId': references.isEmpty
+                  ? 'Not recorded'
+                  : references.join(', '),
+              'name':
+                  (b['customer_name'] ?? profile['full_name'] ?? 'Not provided')
+                      .toString(),
+              'matric':
+                  (b['matric_number'] ??
+                          profile['matric_number'] ??
+                          'Not provided')
+                      .toString(),
+              'contact':
+                  (b['customer_phone'] ??
+                          profile['phone_number'] ??
+                          'Not provided')
+                      .toString(),
               'category': _normalizeCategoryLabel(
-                firstCartItem?['student_category'] ?? p['student_category'],
+                b['student_category'] ?? profile['student_category'],
               ),
-              'facility': facility.isNotEmpty ? facility : 'Unknown Facility',
-              'date': date,
-              'time': time,
-              'price': 'RM ${amount.toStringAsFixed(2)}',
-              'status': displayStatus,
-              'normalizedStatus': _normalizeStatusFilterValue(rawStatus),
+              'facility': facilities.isEmpty
+                  ? 'Session details unavailable'
+                  : facilities.join(', '),
+              'facilities': facilities.toList(),
+              'date': dates.join(', '),
+              'dates': dates,
+              'time': order.sessions
+                  .map((s) => '${s.facilityName}: ${s.interval}')
+                  .join('\n'),
+              'price': formatRinggit(order.total),
+              'status': order.status,
+              'normalizedStatus': _normalizeStatusFilterValue(order.status),
               'paymentStatus': paymentStatus,
+              'order': order,
+              'paymentRows': payments,
             };
           })
           .toList();
 
-      if (mounted) setState(() => _bookings = mappedBookings);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error loading bookings: $e')),
-        );
+      if (mounted && version == _loadVersion) {
+        setState(() {
+          _bookings = mapped;
+          if (!_facilityOptions.contains(_selectedFacility)) {
+            _selectedFacility = 'All Facilities';
+          }
+        });
+      }
+    } catch (error) {
+      debugPrint('Admin reservations: $error');
+      if (mounted && version == _loadVersion) {
+        setState(() {
+          _bookings = [];
+          _loadError = error is AdminAccessDenied
+              ? 'Administrator access is required to view reservations.'
+              : 'Could not load reservations. Please retry.';
+        });
       }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted && version == _loadVersion) {
+        setState(() => _isLoading = false);
+      }
     }
+  }
+
+  List<String> get _facilityOptions {
+    final names = <String>{
+      for (final booking in _bookings)
+        ...List<String>.from(booking['facilities'] as List),
+    }.toList()..sort();
+    return ['All Facilities', ...names];
   }
 
   List get _filteredBookings {
     final query = _searchController.text.trim().toLowerCase();
-    final targetDateIso =
-        _selectedDate != null ? _formatDateIso(_selectedDate!) : null;
+    final targetDateIso = _selectedDate != null
+        ? _formatDateIso(_selectedDate!)
+        : null;
 
     return _bookings.where((booking) {
-      final matchesCategory = _selectedCategory == 'All Categories' ||
+      final matchesCategory =
+          _selectedCategory == 'All Categories' ||
           booking['category'] == _selectedCategory;
 
-      final matchesStatus = _selectedStatus == 'All Statuses' ||
+      final matchesStatus =
+          _selectedStatus == 'All Statuses' ||
           booking['normalizedStatus'] == _selectedStatus ||
           booking['status'].toString().toLowerCase() ==
               _selectedStatus.toLowerCase() ||
           (_selectedStatus == 'Closed by Admin' &&
               booking['status'].toString().startsWith('Closed by Admin'));
 
-      final bookingDateStr = (booking['date']?.toString() ?? '').trim();
       final matchesDate =
-          targetDateIso == null || bookingDateStr.startsWith(targetDateIso);
+          targetDateIso == null ||
+          (booking['dates'] as List).contains(targetDateIso);
 
       final searchableText = [
         booking['ref'],
@@ -318,7 +319,11 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
         booking['status'],
       ].join(' ').toLowerCase();
 
-      return matchesCategory &&
+      final matchesFacility =
+          _selectedFacility == 'All Facilities' ||
+          (booking['facilities'] as List).contains(_selectedFacility);
+      return matchesFacility &&
+          matchesCategory &&
           matchesStatus &&
           matchesDate &&
           searchableText.contains(query);
@@ -331,6 +336,8 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
       _selectedCategory = 'All Categories';
       _selectedStatus = 'All Statuses';
       _selectedDate = null;
+      _selectedFacility = 'All Facilities';
+      _pageIndex = 0;
     });
   }
 
@@ -396,6 +403,8 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
   }
 
   void _showDetails(Map booking) {
+    final order = booking['order'] as BookingOrder;
+    final paymentRows = booking['paymentRows'] as List;
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -422,9 +431,21 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
-                _detailRow('Facility', booking['facility'].toString()),
-                _detailRow('Date', booking['date'].toString()),
-                _detailRow('Time', booking['time'].toString()),
+                if (order.sessions.isEmpty)
+                  const Text('Session details unavailable for this record.'),
+                for (var i = 0; i < order.sessions.length; i++) ...[
+                  _detailRow(
+                    'Session ${i + 1}',
+                    order.sessions[i].facilityName,
+                  ),
+                  _detailRow('Date', formatKlDate(order.sessions[i].date)),
+                  _detailRow('Time', order.sessions[i].interval),
+                  _detailRow(
+                    'Session price',
+                    formatRinggit(order.sessions[i].price),
+                  ),
+                  const Divider(),
+                ],
                 _detailRow('Amount', booking['price'].toString()),
                 _detailRow('Booking status', booking['status'].toString()),
                 const Divider(height: 24),
@@ -433,8 +454,60 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
-                _detailRow('Payment status', booking['paymentStatus'].toString()),
-                _detailRow('Payment reference', booking['payId'].toString()),
+                _detailRow(
+                  'Payment status',
+                  booking['paymentStatus'].toString(),
+                ),
+                if (paymentRows.isEmpty)
+                  const Text('No payment record is stored for this booking.'),
+                for (var i = 0; i < paymentRows.length; i++) ...[
+                  const Divider(),
+                  _detailRow(
+                    'Payment status',
+                    paymentRows[i]['status']?.toString() ?? 'Unknown',
+                  ),
+                  _detailRow(
+                    'Gateway',
+                    paymentRows[i]['payment_gateway']?.toString() ??
+                        'Not recorded',
+                  ),
+                  _detailRow(
+                    'Method',
+                    paymentRows[i]['payment_method']?.toString() ??
+                        'Not recorded',
+                  ),
+                  _detailRow(
+                    'Amount (RM)',
+                    paymentRows[i]['amount']?.toString() ?? 'Not recorded',
+                  ),
+                  _detailRow(
+                    'Transaction reference',
+                    paymentRows[i]['transaction_reference']?.toString() ??
+                        'Not recorded',
+                  ),
+                  _detailRow(
+                    'Billplz bill ID',
+                    paymentRows[i]['billplz_id']?.toString() ?? 'Not recorded',
+                  ),
+                  _detailRow(
+                    'HitPay request ID',
+                    paymentRows[i]['hitpay_payment_request_id']?.toString() ??
+                        'Not recorded',
+                  ),
+                  _detailRow(
+                    'Paid at',
+                    DateTime.tryParse(
+                              paymentRows[i]['paid_at']?.toString() ?? '',
+                            ) ==
+                            null
+                        ? 'Not recorded'
+                        : formatKlInstant(
+                            DateTime.parse(
+                              paymentRows[i]['paid_at'].toString(),
+                            ),
+                          ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -458,13 +531,18 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
         decoration: InputDecoration(
           labelText: 'Date',
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 14,
+          ),
           suffixIcon: hasDate
               ? IconButton(
                   icon: const Icon(Icons.close, size: 18),
                   tooltip: 'Clear date',
-                  onPressed: () => setState(() => _selectedDate = null),
+                  onPressed: () => setState(() {
+                    _selectedDate = null;
+                    _pageIndex = 0;
+                  }),
                 )
               : const Icon(Icons.calendar_today, size: 18),
         ),
@@ -483,8 +561,17 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
   @override
   Widget build(BuildContext context) {
     final bookings = _filteredBookings;
+    final pages = (bookings.length / _pageSize).ceil();
+    final page = _pageIndex.clamp(0, pages > 0 ? pages - 1 : 0).toInt();
+    final visibleBookings = bookings
+        .skip(page * _pageSize)
+        .take(_pageSize)
+        .toList();
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: _fetchBookings,
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -492,33 +579,30 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'ADMIN BOOKING RECORDS',
-                    style: TextStyle(
-                      color: _green,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      letterSpacing: 1.5,
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ADMIN BOOKING RECORDS',
+                      style: TextStyle(
+                        color: _green,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        letterSpacing: 1.5,
+                      ),
                     ),
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Reservations',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w900,
-                      color: _green,
+                    SizedBox(height: 8),
+                    Text(
+                      'Reservations',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: _green,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, color: _green),
-                onPressed: _fetchBookings,
-                tooltip: 'Refresh database',
+                  ],
+                ),
               ),
             ],
           ),
@@ -528,11 +612,40 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             style: TextStyle(color: Colors.grey, fontSize: 14),
           ),
           const SizedBox(height: 24),
+          DropdownButtonFormField<String>(
+            key: ValueKey('facility-$_selectedFacility'),
+            initialValue: _selectedFacility,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Facility',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            items: _facilityOptions
+                .map(
+                  (name) => DropdownMenuItem(
+                    value: name,
+                    child: Text(name, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: (value) {
+              if (value != null) {
+                setState(() {
+                  _selectedFacility = value;
+                  _pageIndex = 0;
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
               final isMobile = constraints.maxWidth < 900;
               final categoryDropdown = DropdownButtonFormField<String>(
-                value: _selectedCategory,
+                key: ValueKey('category-$_selectedCategory'),
+                initialValue: _selectedCategory,
                 isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Category',
@@ -540,26 +653,32 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                items: [
-                  'All Categories',
-                  'KRP Student',
-                  'Non-KRP Student',
-                  'Public',
-                ]
-                    .map(
-                      (c) => DropdownMenuItem(
-                        value: c,
-                        child: Text(c, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                    .toList(),
+                items:
+                    [
+                          'All Categories',
+                          'KRP Student',
+                          'Non-KRP Student',
+                          'Public',
+                        ]
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(c, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                        .toList(),
                 onChanged: (val) {
-                  if (val != null) setState(() => _selectedCategory = val);
+                  if (val != null)
+                    setState(() {
+                      _selectedCategory = val;
+                      _pageIndex = 0;
+                    });
                 },
               );
 
               final statusDropdown = DropdownButtonFormField<String>(
-                value: _selectedStatus,
+                key: ValueKey('status-$_selectedStatus'),
+                initialValue: _selectedStatus,
                 isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Status',
@@ -567,24 +686,29 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                items: [
-                  'All Statuses',
-                  'Pending Payment',
-                  'Confirmed',
-                  'Closed by Admin',
-                  'Cancelled',
-                  'Expired',
-                  'Refunded',
-                ]
-                    .map(
-                      (s) => DropdownMenuItem(
-                        value: s,
-                        child: Text(s, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                    .toList(),
+                items:
+                    [
+                          'All Statuses',
+                          'Pending Payment',
+                          'Confirmed',
+                          'Closed by Admin',
+                          'Cancelled',
+                          'Expired',
+                          'Refunded',
+                        ]
+                        .map(
+                          (s) => DropdownMenuItem(
+                            value: s,
+                            child: Text(s, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                        .toList(),
                 onChanged: (val) {
-                  if (val != null) setState(() => _selectedStatus = val);
+                  if (val != null)
+                    setState(() {
+                      _selectedStatus = val;
+                      _pageIndex = 0;
+                    });
                 },
               );
 
@@ -600,7 +724,7 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _pageIndex = 0),
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -639,7 +763,7 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                         ),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => setState(() => _pageIndex = 0),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -678,6 +802,16 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                 child: CircularProgressIndicator(color: _green),
               ),
             )
+          else if (_loadError != null)
+            Column(
+              children: [
+                Text(_loadError!, textAlign: TextAlign.center),
+                TextButton(
+                  onPressed: _fetchBookings,
+                  child: const Text('Retry reservations'),
+                ),
+              ],
+            )
           else if (bookings.isEmpty)
             Container(
               width: double.infinity,
@@ -703,12 +837,38 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             LayoutBuilder(
               builder: (context, constraints) {
                 return constraints.maxWidth < 800
-                    ? _buildMobileCardList(bookings)
-                    : _buildDesktopTable(bookings);
+                    ? _buildMobileCardList(visibleBookings)
+                    : _buildDesktopTable(visibleBookings);
               },
+            ),
+          if (!_isLoading && _loadError == null && bookings.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Wrap(
+                spacing: 16,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Page ${page + 1} of $pages · ${bookings.length} reservation(s)',
+                  ),
+                  TextButton(
+                    onPressed: page > 0
+                        ? () => setState(() => _pageIndex = page - 1)
+                        : null,
+                    child: const Text('Previous page'),
+                  ),
+                  TextButton(
+                    onPressed: page + 1 < pages
+                        ? () => setState(() => _pageIndex = page + 1)
+                        : null,
+                    child: const Text('Next page'),
+                  ),
+                ],
+              ),
             ),
         ],
       ),
+    ),
     );
   }
 

@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../models/refund_policy.dart';
+import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'facilities_screen.dart';
+import '../models/booking.dart';
 import 'profile_screen.dart';
 
 class FacilityInfoScreen extends StatefulWidget {
@@ -38,6 +41,24 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   static const Color paleGreen = Color(0xFFEDF4EF);
   static const Color pageBackground = Color(0xFFF4F6F4);
   static const Color sidebarMuted = Color(0xFFA0B0A8);
+
+  List<Booking> _draftCart = [];
+  final Set<String> _restoredExpiredOrderIds = {};
+
+  void _saveDraftCart(List<Booking> items) {
+    // No rebuild is needed while the booking route is being disposed.
+    _draftCart = List<Booking>.of(items);
+  }
+
+  @override
+  void didUpdateWidget(covariant FacilityInfoScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.email != widget.email ||
+        oldWidget.category != widget.category) {
+      _draftCart = [];
+      _restoredExpiredOrderIds.clear();
+    }
+  }
 
   int _selectedTab = 0;
   int _currentCarouselIndex = 0;
@@ -402,7 +423,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                       ),
                     ),
                     Text(
-                      widget.category,
+                      StudentCategory.labelFor(widget.category),
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.8),
                         fontSize: 12,
@@ -436,6 +457,9 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                               category: widget.category,
                               email: widget.email,
                               studentName: widget.studentName,
+                              initialCart: _draftCart,
+                              onCartSaved: _saveDraftCart,
+                              restoredExpiredOrderIds: _restoredExpiredOrderIds,
                             ),
                           ),
                         ).then((_) => setState(() => _refreshKey++)); // 🌟 强制刷新
@@ -769,6 +793,9 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
           category: widget.category,
           email: widget.email,
           studentName: widget.studentName,
+          initialCart: _draftCart,
+          onCartSaved: _saveDraftCart,
+          restoredExpiredOrderIds: _restoredExpiredOrderIds,
         ),
       ),
     );
@@ -1350,7 +1377,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                   '3. Proper Attire: Non-marking sports shoes and appropriate sportswear are strictly required on all badminton courts and gym areas.',
                 ),
                 _bulletPoint(
-                  '4. Cancellation & Refunds: Students cannot cancel bookings or submit refund requests. KRP Management handles eligible refunds when a booked facility is closed, under maintenance, or otherwise unavailable. Students can view refund progress under My Bookings.',
+                  '4. Cancellation & Refunds: $studentRefundPolicy See My Bookings > Refund status.',
                 ),
                 _bulletPoint(
                   '5. Non-transferable: Reservations cannot be transferred or sublet to third parties without KRP management consent.',
