@@ -2,6 +2,12 @@
   "name": "never500-checkout-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node checkout.test.mjs" },
-  "devDependencies": { "pg": "8.23.1" }
+  "scripts": {
+    "test": "node checkout.test.mjs",
+    "test:reports": "node --test report_review.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "pg": "8.23.1"
+  }
 }

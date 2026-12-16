@@ -259,6 +259,15 @@ class BookingOrder {
       paymentDeadline != null &&
       paymentDeadline!.isAfter(now.toUtc());
 
+  /// A report can be linked to a booking until 7 days after its last session.
+  bool canReportAt(DateTime now) {
+    final end = sessions.isEmpty
+        ? createdAt
+        : sessions.map((s) => s.endsAt).reduce((a, b) => a.isAfter(b) ? a : b);
+    return end != null &&
+        end.add(const Duration(days: 7)).isAfter(now.toUtc());
+  }
+
   /// Which history tab the order belongs to at [now].
   OrderGroup groupAt(DateTime now) {
     if (_status == 'pending_payment') {
