@@ -1,0 +1,13 @@
+# Local Edge Function settings for the HitPay sandbox checkout.
+# Do not deploy until database/hitpay_payment.sql has been reviewed and applied.
+
+project_id = "ckhpsnuiypxetkmigqua"
+
+[functions.create-hitpay-payment]
+verify_jwt = true
+
+[functions.hitpay-payment-status]
+verify_jwt = true
+
+[functions.hitpay-webhook]
+verify_jwt = false

@@ -183,27 +183,42 @@ app.post('/api/create-payment', async (req, res) => {
             return res.status(409).json({ error: 'Booking has no payable amount' });
         }
 
+        const { data: reserved, error: reserveError } = await supabase.rpc('claim_billplz_payment', {
+            p_user_id: user.id,
+            p_booking_id: booking.id,
+        });
+        if (reserveError) {
+            console.error('❌ [SUPABASE ERROR]:', reserveError.message);
+            return res.status(500).json({ error: 'Could not reserve the payment' });
+        }
+        if (reserved?.action === 'other_gateway') {
+            return res.status(409).json({ error: 'This booking already has another payment.' });
+        }
+        if (reserved?.action === 'hold_expired') {
+            return res.status(409).json({ error: 'Payment window has expired. Please check out again.' });
+        }
+        if (reserved?.action === 'in_progress' || reserved?.action === 'blocked') {
+            return res.status(409).json({ error: 'A payment is already being created for this booking.' });
+        }
+        if (reserved?.action === 'not_found') {
+            return res.status(404).json({ error: 'Booking not found' });
+        }
+
         // Reuse an unpaid bill for this booking instead of creating duplicates.
-        const { data: existing } = await supabase
-            .from('payments')
-            .select('billplz_id')
-            .eq('booking_id', booking.id)
-            .eq('status', 'pending')
-            .not('billplz_id', 'is', null)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-        if (existing?.billplz_id) {
+        if (reserved?.action === 'reuse' && reserved.billplz_id) {
             try {
-                const { data: bill } = await axios.get(`${BILLPLZ_API_BASE_URL}/bills/${existing.billplz_id}`, {
+                const { data: bill } = await axios.get(`${BILLPLZ_API_BASE_URL}/bills/${reserved.billplz_id}`, {
                     auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
                 });
                 if (bill.state === 'due' && Number(bill.amount) === amountCents) {
                     return res.status(200).json({ paymentUrl: bill.url, billId: bill.id });
                 }
             } catch (lookupError) {
-                console.warn(`⚠️ Could not reuse bill ${existing.billplz_id}:`, lookupError.response?.data || lookupError.message);
+                console.warn(`⚠️ Could not reuse bill ${reserved.billplz_id}:`, lookupError.response?.data || lookupError.message);
             }
+        }
+        if (reserved?.action !== 'create' || !reserved.payment_id) {
+            return res.status(409).json({ error: 'This booking already has another payment.' });
         }
 
         const { data: profile } = await supabase
@@ -223,24 +238,24 @@ app.post('/api/create-payment', async (req, res) => {
         params.append('reference_1_label', 'Booking ID');
         params.append('reference_1', String(booking.id));
 
-        const response = await axios.post(`${BILLPLZ_API_BASE_URL}/bills`, params, {
-            auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
-        });
+        let response;
+        try {
+            response = await axios.post(`${BILLPLZ_API_BASE_URL}/bills`, params, {
+                auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
+            });
+        } catch (createError) {
+            await supabase.rpc('abandon_billplz_payment', { p_payment_id: reserved.payment_id });
+            throw createError;
+        }
 
         const { id: billplzId, url: paymentUrl } = response.data;
 
-        const { error: insertError } = await supabase.from('payments').insert([{
-            booking_id: booking.id,
-            billplz_id: billplzId,
-            amount: booking.total_amount,
-            // Must match payments_payment_method_allowed_check (e.g. fpx, touch_n_go_ewallet).
-            payment_method: 'fpx',
-            payment_gateway: 'billplz',
-            status: 'pending',
-        }]);
-
-        if (insertError) {
-            console.error('❌ [SUPABASE ERROR]:', insertError.message);
+        const { data: linked, error: linkError } = await supabase.rpc('link_billplz_bill', {
+            p_payment_id: reserved.payment_id,
+            p_billplz_id: billplzId,
+        });
+        if (linkError || linked !== 'linked') {
+            console.error('❌ [SUPABASE ERROR]:', linkError?.message || linked);
             return res.status(500).json({ error: 'Could not record payment' });
         }
 

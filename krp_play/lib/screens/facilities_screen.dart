@@ -41,7 +41,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   void initState() {
     super.initState();
     _loadPrices();
-    // The Billplz page opens in another tab. When the user comes back,
+    // The HitPay sandbox page opens in another tab. When the user comes back,
     // check the payment automatically instead of waiting for a button press.
     _lifecycleListener = AppLifecycleListener(onResume: _onAppResumed);
     _bookingsChannel = _supabase
@@ -138,21 +138,12 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   String? _pendingBookingId;
   String? _paymentUrl;
   bool _checkingPayment = false;
-  bool _paidViaBillplz = false;
   String? _availabilityError;
   int _availabilityRequest = 0;
   String generatedBookingRef = '';
-  String selectedPaymentMethod = '';
-  String? selectedBank;
 
   List<Booking> _dayBookings = [];
   bool _isLoadingAvailability = false;
-
-  static const List<String> malaysianBanks = [
-    'Maybank2u', 'CIMB Clicks', 'Public Bank', 'RHB Now', 'Hong Leong Bank',
-    'Bank Islam', 'AmBank', 'Bank Rakyat', 'Affin Bank', 'Alliance Bank',
-    'BSN', 'Bank Muamalat', 'Agrobank', 'OCBC Bank', 'UOB Malaysia',
-  ];
 
   static const List<String> _weekdayStartTimes = [
     '5:00 PM', '6:00 PM', '9:00 PM', '10:00 PM',
@@ -1247,77 +1238,13 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
-                  if (_bookingService.usesRealPayment && _paymentUrl != null)
+                  if (_paymentUrl != null)
                     _buildAwaitingPaymentPanel()
-                  else if (_bookingService.usesRealPayment) ...[
-                    const Text(
-                      'You will be taken to Billplz to pay securely with FPX online banking or an e-wallet.',
-                    ),
-                    const SizedBox(height: 20),
-                    _buildPayNowButton(),
-                  ] else ...[
-                    const Text('Prototype demo: Pay Now simulates payment. No money is charged.'),
+                  else ...[
+                    _buildSandboxBanner(),
                     const SizedBox(height: 12),
                     const Text(
-                      'Select payment method',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildPaymentMethodOption(
-                      title: 'FPX Online Banking',
-                      subtitle: 'All Malaysian banks',
-                      icon: Icons.account_balance_outlined,
-                      selected: selectedPaymentMethod == 'FPX',
-                      onTap: () => setState(() => selectedPaymentMethod = 'FPX'),
-                      expandedContent: DropdownButtonFormField<String>(
-                        key: ValueKey<String?>(selectedBank),
-                        initialValue: selectedBank,
-                        decoration: InputDecoration(
-                          labelText: 'Choose your bank',
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        items: malaysianBanks
-                            .map(
-                              (bank) => DropdownMenuItem(
-                                value: bank,
-                                child: Text(bank),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (bank) => setState(() => selectedBank = bank),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _buildPaymentMethodOption(
-                      title: 'E-Wallet',
-                      subtitle: "Touch 'n Go eWallet",
-                      icon: Icons.account_balance_wallet_outlined,
-                      selected: selectedPaymentMethod == 'E-Wallet',
-                      onTap: () =>
-                          setState(() => selectedPaymentMethod = 'E-Wallet'),
-                      expandedContent: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAF8),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: subtleBorder),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.wallet_outlined, color: Color(0xFF315A3B)),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                "Touch 'n Go eWallet",
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                            Icon(Icons.check_circle, color: Color(0xFF315A3B)),
-                          ],
-                        ),
-                      ),
+                      'Pay Now reserves the court for 10 minutes, then opens the HitPay sandbox checkout. The booking is confirmed only after the payment is verified.',
                     ),
                     const SizedBox(height: 20),
                     _buildPayNowButton(),
@@ -1354,10 +1281,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                           ],
                         ),
                         const SizedBox(height: 10),
-                        Text(
-                          _paidViaBillplz
-                              ? 'Payment received - booking confirmed'
-                              : 'Demo payment successful - booking confirmed',
+                        const Text(
+                          'Sandbox test payment received - booking confirmed',
                         ),
                         Text(
                           '$generatedBookingRef · ${cartItems.length} items',
@@ -1375,10 +1300,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          _paidViaBillplz
-                              ? 'Paid via Billplz.'
-                              : 'Demo only. No money was charged.',
+                        const Text(
+                          'SANDBOX / TEST PAYMENT. No live money was charged.',
                         ),
                         const SizedBox(height: 12),
                         InkWell(
@@ -1404,10 +1327,25 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     );
   }
 
-  bool get _canSubmitPayment =>
-      _bookingService.usesRealPayment ||
-      selectedPaymentMethod == 'E-Wallet' ||
-      (selectedPaymentMethod == 'FPX' && selectedBank != null);
+  Widget _buildSandboxBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4D6),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2B93B)),
+      ),
+      child: const Text(
+        'SANDBOX / TEST PAYMENT',
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.4,
+          color: Color(0xFF7A5B00),
+        ),
+      ),
+    );
+  }
 
   Widget _buildPayNowButton() {
     return SizedBox(
@@ -1421,9 +1359,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             borderRadius: BorderRadius.circular(10),
           ),
         ),
-        onPressed: _canSubmitPayment && !_isReserving
-            ? _reserveSelectedCart
-            : null,
+        onPressed: !_isReserving ? _reserveSelectedCart : null,
         child: Text(
           _isReserving ? 'Processing...' : 'Pay Now',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
@@ -1444,8 +1380,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _buildSandboxBanner(),
+          const SizedBox(height: 8),
           const Text(
-            'Slots reserved - complete your payment',
+            'Slots reserved - complete your sandbox payment',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -1455,7 +1393,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           ),
           const SizedBox(height: 4),
           const Text(
-            'Pay on the Billplz page within 10 minutes, then come back here and check the status.',
+            'Pay on the HitPay sandbox page within 10 minutes, then come back here and check the status. Returning from that page does not confirm the booking.',
           ),
           const SizedBox(height: 14),
           SizedBox(
@@ -1467,7 +1405,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.open_in_new, size: 18),
-              label: const Text('Open Billplz payment page'),
+              label: const Text('Open HitPay sandbox checkout'),
               onPressed: _openPaymentPage,
             ),
           ),
@@ -1489,7 +1427,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   Future<void> _openPaymentPage() async {
     final url = _paymentUrl;
-    if (url == null) return;
+    if (url == null || !BookingService.isSandboxCheckoutUrl(url)) {
+      _showMessage('The checkout link is not a HitPay sandbox page.');
+      return;
+    }
     final opened = await launchUrl(
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
@@ -1513,14 +1454,14 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     await _fetchAvailability();
   }
 
-  /// quiet = true when the user returns from Billplz on their own:
+  /// quiet = true when the user returns from the HitPay page on their own:
   /// only show a message when something actually changed.
   Future<void> _checkPaymentStatus({bool quiet = false}) async {
     final bookingId = _pendingBookingId;
     if (bookingId == null || _checkingPayment) return;
     setState(() => _checkingPayment = true);
     try {
-      final result = await _bookingService.getPaymentStatus(bookingId);
+      final result = await _bookingService.getHitpayPaymentStatus(bookingId);
       if (!mounted) return;
       final status = result['bookingStatus'];
       final lastAttempt = result['lastAttempt'];
@@ -1532,7 +1473,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
       if (status == 'confirmed') {
         setState(() {
-          _paidViaBillplz = true;
           reservationCreated = true;
           _paymentUrl = null;
         });
@@ -1544,16 +1484,17 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         );
         await _resetExpiredPayment();
       } else if (lastAttempt == 'failed') {
+        setState(() => _paymentUrl = null);
         _showMessage(
-          'Payment failed. No money was taken. Tap "Open Billplz payment page" to try again.',
+          'The sandbox payment was not completed. No live money was taken. Tap Pay Now to open a new checkout.',
         );
       } else if (lastAttempt == 'completed') {
         _showMessage(
-          'Payment received. Confirming your booking - check again in a few seconds.',
+          'Sandbox payment received. Confirming your booking - check again in a few seconds.',
         );
       } else if (!quiet) {
         _showMessage(
-          'Payment not received yet. Complete it on the Billplz page, then check again.',
+          'Sandbox payment not received yet. Complete it on the HitPay page, then check again.',
         );
       }
     } on PaymentException catch (e) {
@@ -1565,82 +1506,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     } finally {
       if (mounted) setState(() => _checkingPayment = false);
     }
-  }
-
-  Widget _buildPaymentMethodOption({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required bool selected,
-    required VoidCallback onTap,
-    required Widget expandedContent,
-  }) {
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              color: selected ? const Color(0xFFF5F9F3) : Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: selected ? primaryGreen : const Color(0xFFE2E8E4),
-                width: selected ? 1.5 : 1,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEDF4E9),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, color: primaryGreen),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF304137),
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(
-                  selected
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
-                  color: selected ? primaryGreen : Colors.grey.shade400,
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (selected)
-          Padding(
-            padding: const EdgeInsets.only(left: 12, right: 12, top: 10),
-            child: expandedContent,
-          ),
-      ],
-    );
   }
 
   Future<void> _removeConflictingCartItems() async {
@@ -1710,45 +1575,45 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     setState(() => _isReserving = true);
     final key = _checkoutRequestId ??= BookingService.newCheckoutRequestId();
     try {
-      if (_bookingService.usesRealPayment) {
-        final booking = await _bookingService.reserveCart(
-          cartItems,
-          requestId: key,
-        );
-        if (!mounted) return;
-        setState(() {
-          _pendingBookingId = booking['id'].toString();
-          generatedBookingRef = booking['reference'].toString();
-          _reservedTotal = booking['total_amount'] as num;
-        });
-        if (booking['status'] == 'confirmed') {
-          setState(() {
-            _paidViaBillplz = true;
-            reservationCreated = true;
-          });
-          return;
-        }
-        final url = await _bookingService.createBillplzPayment(
-          _pendingBookingId!,
-        );
-        if (!mounted) return;
-        setState(() => _paymentUrl = url);
-        return;
-      }
-      final response = await _bookingService.demoPayCart(
+      final booking = await _bookingService.reserveCart(
         cartItems,
         requestId: key,
-        method: selectedPaymentMethod == 'E-Wallet' ? 'touch_n_go_ewallet' : 'fpx',
       );
       if (!mounted) return;
-      if (response['status'] != 'confirmed' || response['is_demo'] != true) {
-        throw StateError('Demo payment was not confirmed by the server.');
-      }
       setState(() {
-        generatedBookingRef = response['reference'].toString();
-        _reservedTotal = response['total_amount'] as num;
-        reservationCreated = true;
+        _pendingBookingId = booking['id'].toString();
+        generatedBookingRef = booking['reference'].toString();
+        _reservedTotal = (booking['total_amount'] as num?) ?? cartTotal;
       });
+      if (booking['status'] == 'confirmed') {
+        setState(() => reservationCreated = true);
+        return;
+      }
+      final created = await _bookingService.createHitpayPayment(
+        _pendingBookingId!,
+      );
+      if (!mounted) return;
+      if (created['bookingStatus'] == 'confirmed') {
+        setState(() {
+          reservationCreated = true;
+          _paymentUrl = null;
+        });
+        return;
+      }
+      if (created['bookingStatus'] == 'expired') {
+        _showMessage(
+          'Payment arrived after your hold expired and the session was no longer available. A refund has been opened for you automatically.',
+        );
+        await _resetExpiredPayment();
+        return;
+      }
+      final url = created['paymentUrl']?.toString();
+      if (url == null || !BookingService.isSandboxCheckoutUrl(url)) {
+        throw const PaymentException(
+          'HitPay did not return a sandbox checkout page.',
+        );
+      }
+      setState(() => _paymentUrl = url);
     } on PostgrestException catch (e) {
       if (!mounted) return;
       final conflict =

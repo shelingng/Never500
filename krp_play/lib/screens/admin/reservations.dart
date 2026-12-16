@@ -136,15 +136,30 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
     return false;
   }
 
+  static const _reservationProfile =
+      'profiles!booking_user_id_fkey(full_name, matric_number, phone_number, student_category)';
+  static const _reservationPayments =
+      'payments(billplz_id, hitpay_payment_request_id, payment_gateway, hitpay_payment_method, status, transaction_reference)';
+
+  Future<dynamic> _loadReservationRows() async {
+    try {
+      return await supabase
+          .from('bookings')
+          .select('*, $_reservationProfile, $_reservationPayments')
+          .order('created_at', ascending: false);
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
+      return await supabase
+          .from('bookings')
+          .select('*, $_reservationProfile')
+          .order('created_at', ascending: false);
+    }
+  }
+
   Future<void> _fetchBookings() async {
     setState(() => _isLoading = true);
     try {
-      final response = await supabase
-          .from('bookings')
-          .select(
-            '*, profiles!booking_user_id_fkey(full_name, matric_number, phone_number, student_category)',
-          )
-          .order('created_at', ascending: false);
+      final response = await _loadReservationRows();
 
       final mappedBookings = (response as List)
           .map((r) => Map.from(r as Map))
@@ -213,11 +228,31 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             final shortId = rawId.length > 6
                 ? rawId.substring(0, 6).toUpperCase()
                 : rawId;
+            var payId = 'PAY-$shortId';
+            final rawPayments = b['payments'];
+            if (rawPayments is List) {
+              Map? chosen;
+              for (final raw in rawPayments) {
+                if (raw is! Map) continue;
+                if (raw['status']?.toString() == 'paid') {
+                  chosen = raw;
+                  break;
+                }
+                chosen ??= raw;
+              }
+              final hitpay = chosen?['hitpay_payment_request_id']?.toString();
+              final billplz = chosen?['billplz_id']?.toString();
+              if (hitpay != null && hitpay.isNotEmpty) {
+                payId = hitpay;
+              } else if (billplz != null && billplz.isNotEmpty) {
+                payId = billplz;
+              }
+            }
 
             return {
               'id': rawId,
               'ref': (b['booking_reference'] ?? '#KRP-$shortId').toString(),
-              'payId': 'PAY-$shortId',
+              'payId': payId,
               'name': (firstCartItem?['student_name'] ??
                       p['full_name'] ??
                       'Walk-in / Unknown')

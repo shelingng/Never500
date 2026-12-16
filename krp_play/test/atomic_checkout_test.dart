@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -9,18 +10,44 @@ import 'package:krp_play/screens/facilities_screen.dart';
 import 'support/checkout_fake.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const preferences = MethodChannel('plugins.flutter.io/shared_preferences');
+  setUpAll(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(preferences, (call) async {
+          if (call.method == 'getAll') return <String, Object>{};
+          return true;
+        });
+    await Supabase.initialize(
+      url: 'https://example.supabase.co',
+      anonKey: 'test-publishable-key',
+      debug: false,
+      authOptions: const FlutterAuthClientOptions(
+        autoRefreshToken: false,
+        detectSessionInUri: false,
+        localStorage: EmptyLocalStorage(),
+      ),
+    );
+  });
+  tearDownAll(() async {
+    await Supabase.instance.dispose();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(preferences, null);
+  });
+
   testWidgets(
-    'Pay confirms a clearly labelled demo booking',
+    'Pay opens a labelled HitPay sandbox checkout',
     (tester) async {
       final fake = CheckoutFake();
       await openPayment(tester, fake);
       await tapText(tester, 'Pay Now');
       expect(fake.keys, hasLength(1));
-      expect(find.text('Demo payment successful - booking confirmed'), findsOneWidget);
-      expect(find.text('Demo only. No money was charged.'), findsOneWidget);
-      expect(find.text('Booking confirmed'), findsNothing);
+      expect(find.text('SANDBOX / TEST PAYMENT'), findsOneWidget);
+      expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+      expect(find.text('Demo payment successful - booking confirmed'), findsNothing);
+      expect(find.text('Demo only. No money was charged.'), findsNothing);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
+      await closeCheckout(tester);
     },
   );
 
@@ -36,7 +63,7 @@ void main() {
     await tester.pump();
     expect(fake.keys, hasLength(1));
     expect(find.text('Processing...'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    await closeCheckout(tester);
     fake.pending!.complete({
       'reference': 'ignored-after-dispose',
       'total_amount': 6,
@@ -54,8 +81,9 @@ void main() {
     await tapText(tester, 'Pay Now');
     expect(fake.keys, hasLength(2));
     expect(fake.keys[0], fake.keys[1]);
-    expect(find.text('Demo payment successful - booking confirmed'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Demo payment successful - booking confirmed'), findsNothing);
+    await closeCheckout(tester);
   });
 
   testWidgets('server conflict returns to selection without payment success', (
@@ -77,6 +105,7 @@ void main() {
     expect(find.text('View order'), findsNothing);
     expect(find.text('Demo payment successful - booking confirmed'), findsNothing);
     expect(tester.takeException(), isNull);
+    await closeCheckout(tester);
   });
 
   testWidgets('conflict removes only the booked item and recalculates total', (tester) async {
@@ -94,7 +123,7 @@ void main() {
     expect(find.text('Dart'), findsOneWidget);
     expect(find.text('Pay RM3.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
+    await closeCheckout(tester);
   });
 
   testWidgets(
@@ -120,6 +149,7 @@ void main() {
         find.textContaining('Availability could not be loaded'),
         findsOneWidget,
       );
+      await closeCheckout(tester);
     },
   );
 }

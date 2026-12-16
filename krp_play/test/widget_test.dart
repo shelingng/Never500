@@ -102,6 +102,6 @@ void main() {
     expect(find.text('Pay RM9.00'), findsOneWidget);
     expect(fake.keys, isEmpty);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
+    await closeCheckout(tester);
   });
 }
