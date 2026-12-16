@@ -26,6 +26,7 @@ class ProfileScreen extends StatefulWidget {
   final String? category;
   final int initialTab;
   final bool navigationSection;
+  final BookingService? bookingService; // overridable for tests
 
   const ProfileScreen({
     super.key,
@@ -36,6 +37,7 @@ class ProfileScreen extends StatefulWidget {
     this.category,
     this.initialTab = 0,
     this.navigationSection = false,
+    this.bookingService,
   });
 
   @override
@@ -89,7 +91,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
   void _loadLiveReports() async {
     try {
-      final results = await BookingService().getUserReports();
+      final results = await _service.getUserReports();
       if (mounted) {
         setState(() {
           _reports.clear();
@@ -136,6 +138,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
                     dateTime:
                         '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
                     description: desc,
+                    adminResponse: (row['admin_response'] ?? '').toString().trim(),
                     photos: prototypePhotoCache[desc] ?? const [],
                     status: row['status'] == 'submitted'
                         ? 'Submitted'

@@ -19,6 +19,7 @@ class _LocalReport {
   final List<_ReportPhoto> photos;
   final String? samplePhotoAsset;
   final String status;
+  final String adminResponse;
 
   const _LocalReport({
     required this.id,
@@ -30,6 +31,7 @@ class _LocalReport {
     required this.photos,
     this.samplePhotoAsset,
     this.status = 'Submitted',
+    this.adminResponse = '',
   });
 }
 
@@ -60,6 +62,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   ];
 
   List<Booking> get _bookings;
+  BookingService get _service => widget.bookingService ?? BookingService();
 
   @override
   void initState() {
@@ -69,7 +72,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
 
   Future<void> _fetchLiveReports() async {
     try {
-      final results = await BookingService().getUserReports();
+      final results = await _service.getUserReports();
       if (mounted) {
         setState(() {
           _reports.clear();
@@ -113,6 +116,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                 facility: facilityName,
                 dateTime: '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
                 description: desc,
+                adminResponse: (row['admin_response'] ?? '').toString().trim(),
                 photos: prototypePhotoCache[desc] ?? const [],
                 status: row['status'] == 'submitted'
                     ? 'Submitted'
@@ -831,6 +835,36 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                   photos: cachedPhotos,
                   samplePhotoAsset: report.samplePhotoAsset,
                   status: report.status,
+                ),
+              ),
+            ],
+            // SCRUM-75: the response saved by the admin, in full.
+            if (report.adminResponse.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F6F2),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Admin response',
+                      style: TextStyle(
+                        color: _green,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      report.adminResponse,
+                      style: const TextStyle(color: _green, fontSize: 13),
+                    ),
+                  ],
                 ),
               ),
             ],

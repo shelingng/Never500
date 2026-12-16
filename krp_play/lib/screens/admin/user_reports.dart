@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../services/admin_reports_source.dart';
+import '../../services/admin_reservations_source.dart' show AdminAccessDenied;
 
 class AdminReportsTab extends StatefulWidget {
-  const AdminReportsTab({super.key});
+  final AdminReportsSource? source;
+
+  const AdminReportsTab({super.key, this.source});
 
   @override
   State<AdminReportsTab> createState() => _AdminReportsTabState();
@@ -10,14 +14,16 @@ class AdminReportsTab extends StatefulWidget {
 
 class _AdminReportsTabState extends State<AdminReportsTab> {
   static const _green = Color(0xFF173F32);
-  static const _storageBucket = 'report-attachments';
-  final supabase = Supabase.instance.client;
+  late final AdminReportsSource _source =
+      widget.source ?? SupabaseAdminReportsSource();
 
   final _searchController = TextEditingController();
   String _selectedStatus = 'All';
   DateTime? _selectedDate;
 
   bool _isLoading = true;
+  String? _error;
+  int _loadId = 0;
   List _reports = [];
 
   static const _statusOptions = [
@@ -99,118 +105,14 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     }
   }
 
-  Future<String> _resolveAttachmentUrl(String rawPath) async {
-    final cleaned = rawPath.trim();
-    if (cleaned.isEmpty) return '';
-    if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
-      return cleaned;
-    }
-
-    String bucket = _storageBucket;
-    String objectPath = cleaned;
-    if (cleaned.contains('/')) {
-      final firstSlash = cleaned.indexOf('/');
-      final maybeBucket = cleaned.substring(0, firstSlash);
-      if (maybeBucket == 'report-attachments' || maybeBucket == 'reports' || maybeBucket == 'attachments') {
-        bucket = maybeBucket;
-        objectPath = cleaned.substring(firstSlash + 1);
-      }
-    }
-
-    try {
-      final signed = await supabase.storage.from(bucket).createSignedUrl(objectPath, 3600);
-      if (signed.isNotEmpty) return signed;
-    } catch (_) {}
-
-    return supabase.storage.from(bucket).getPublicUrl(objectPath);
-  }
-
   Future<void> _fetchReports() async {
-    setState(() => _isLoading = true);
+    final loadId = ++_loadId; // an older, slower load must not win
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
-      List rows = [];
-      try {
-        rows = await supabase
-            .from('reports')
-            .select('*, profiles!reports_user_id_fkey(full_name, matric_number)')
-            .order('created_at', ascending: false);
-      } catch (_) {
-        rows = await supabase
-            .from('reports')
-            .select()
-            .order('created_at', ascending: false);
-      }
-
-      final userIds = <String>{};
-      final bookingIds = <String>{};
-      final reportIds = <String>[];
-
-      for (final r in rows) {
-        final rid = (r['id'] ?? '').toString().trim();
-        if (rid.isNotEmpty) reportIds.add(rid);
-
-        final uid = (r['user_id'] ?? '').toString().trim();
-        if (uid.isNotEmpty) userIds.add(uid);
-
-        final bid = (r['related_booking_id'] ?? '').toString().trim();
-        if (bid.isNotEmpty) bookingIds.add(bid);
-      }
-
-      final profilesById = <String, Map<String, dynamic>>{};
-      if (userIds.isNotEmpty) {
-        try {
-          final profRows = await supabase
-              .from('profiles')
-              .select('id, full_name, matric_number')
-              .inFilter('id', userIds.toList());
-          for (final p in profRows) {
-            final pid = (p['id'] ?? '').toString().trim();
-            if (pid.isNotEmpty) {
-              profilesById[pid] = Map<String, dynamic>.from(p as Map);
-            }
-          }
-        } catch (_) {}
-      }
-
-      final bookingsById = <String, Map<String, dynamic>>{};
-      if (bookingIds.isNotEmpty) {
-        try {
-          final bRows = await supabase
-              .from('bookings')
-              .select('id, facility_name, booking_date, start_time, checkout_payload')
-              .inFilter('id', bookingIds.toList());
-          for (final b in bRows) {
-            final bid = (b['id'] ?? '').toString().trim();
-            if (bid.isNotEmpty) {
-              bookingsById[bid] = Map<String, dynamic>.from(b as Map);
-            }
-          }
-        } catch (_) {}
-      }
-
-      final attachmentsByReportId = <String, List>{};
-      if (reportIds.isNotEmpty) {
-        try {
-          final attRows = await supabase
-              .from('report_attachments')
-              .select()
-              .inFilter('report_id', reportIds)
-              .order('created_at', ascending: true);
-
-          for (final a in attRows) {
-            final rid = (a['report_id'] ?? '').toString().trim();
-            final path = (a['storage_path'] ?? '').toString().trim();
-            if (rid.isEmpty || path.isEmpty) continue;
-            final url = await _resolveAttachmentUrl(path);
-            if (url.isEmpty) continue;
-            attachmentsByReportId.putIfAbsent(rid, () => []).add({
-              'url': url,
-              'name': (a['file_name'] ?? 'Attachment').toString(),
-              'mime': (a['mime_type'] ?? '').toString(),
-            });
-          }
-        } catch (_) {}
-      }
+      final rows = await _source.loadAll();
 
       final mapped = rows.map((r) {
         final rawId = (r['id'] ?? '').toString().trim();
@@ -219,27 +121,22 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
             ? refCode
             : (rawId.isNotEmpty ? 'RPT-$rawId' : 'RPT-UNKNOWN');
 
-        final uid = (r['user_id'] ?? '').toString().trim();
-        final joinedProfile = r['profiles'] is Map
-            ? Map<String, dynamic>.from(r['profiles'] as Map)
-            : <String, dynamic>{};
-        final lookedUpProfile = uid.isNotEmpty
-            ? (profilesById[uid] ?? <String, dynamic>{})
-            : <String, dynamic>{};
-
-        final userName = [
-          joinedProfile['full_name'],
-          lookedUpProfile['full_name'],
-        ].map((v) => (v ?? '').toString().trim()).firstWhere((v) => v.isNotEmpty, orElse: () => '');
-
-        final matric = [
-          joinedProfile['matric_number'],
-          lookedUpProfile['matric_number'],
-        ].map((v) => (v ?? '').toString().trim()).firstWhere((v) => v.isNotEmpty, orElse: () => '');
+        final profile = r['profile'] is Map ? r['profile'] as Map : const {};
+        final userName = (profile['full_name'] ?? '').toString().trim();
+        final matric = (profile['matric_number'] ?? '').toString().trim();
 
         final bid = (r['related_booking_id'] ?? '').toString().trim();
-        final booking = bid.isNotEmpty ? (bookingsById[bid] ?? <String, dynamic>{}) : <String, dynamic>{};
-        String facility = (booking['facility_name'] ?? '').toString().trim();
+        final booking = r['booking'] is Map ? r['booking'] as Map : const {};
+        // The booked sessions are the source of truth; older bookings only
+        // have the facility_name column.
+        String facility = {
+          for (final item in (booking['booking_items'] as List? ?? const []))
+            if (item['time_slots']?['facilities']?['name'] != null)
+              item['time_slots']['facilities']['name'].toString(),
+        }.join(', ');
+        if (facility.isEmpty) {
+          facility = (booking['facility_name'] ?? '').toString().trim();
+        }
         if (facility.isEmpty && booking['checkout_payload'] is List && (booking['checkout_payload'] as List).isNotEmpty) {
           final firstItem = (booking['checkout_payload'] as List).first;
           if (firstItem is Map) {
@@ -264,7 +161,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
         final normalizedStatus = _normalizeStatus(rawStatus);
         final dateIso = _extractDateOnly(r['created_at'] ?? r['submitted_at']);
         final adminResponse = (r['admin_response'] ?? r['admin_notes'] ?? '').toString();
-        final photos = rawId.isNotEmpty ? (attachmentsByReportId[rawId] ?? []) : [];
+        final attachments = r['attachments'] as List?;
 
         return {
           'id': r['id'],
@@ -276,26 +173,32 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
           'facility': facility,
           'userName': userName,
           'matric': matric,
-          'status': rawStatus.isEmpty ? 'submitted' : rawStatus,
+          'status': normalizedStatus,
           'normalizedStatus': normalizedStatus,
           'date': dateIso,
           'adminResponse': adminResponse,
-          'photos': photos,
+          'reviewedAt': r['reviewed_at']?.toString(),
+          'photos': attachments ?? const [],
+          'photosFailed': attachments == null,
         };
       }).toList();
 
-      if (mounted) {
-        setState(() => _reports = mapped);
+      if (mounted && loadId == _loadId) {
+        setState(() {
+          _reports = mapped;
+          _isLoading = false;
+        });
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error loading reports: $e')),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
+    } catch (error) {
+      debugPrint('Reports failed to load: ${error.runtimeType}');
+      if (mounted && loadId == _loadId) {
+        setState(() {
+          _reports = [];
+          _isLoading = false;
+          _error = error is AdminAccessDenied
+              ? 'Administrator access is required to view reports.'
+              : 'Reports could not be loaded. Check your connection and try again.';
+        });
       }
     }
   }
@@ -394,17 +297,72 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     );
   }
 
+  /// One private photo. The link is created when the report is opened, so it
+  /// is fresh and is never stored.
+  Widget _photoTile(Map photo, Future<String> link) {
+    Widget box(Widget child) => Container(
+      width: 110,
+      height: 110,
+      color: Colors.grey.shade200,
+      alignment: Alignment.center,
+      child: child,
+    );
+    final failed = box(
+      const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.broken_image_outlined, color: Colors.grey),
+          SizedBox(height: 4),
+          Text('Photo unavailable', style: TextStyle(fontSize: 11)),
+        ],
+      ),
+    );
+    final name = (photo['file_name'] ?? 'Photo').toString();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: FutureBuilder<String>(
+        future: link,
+        builder: (_, snapshot) {
+          if (snapshot.hasError) return failed;
+          final url = snapshot.data;
+          if (url == null) {
+            return box(const CircularProgressIndicator(strokeWidth: 2));
+          }
+          return InkWell(
+            onTap: () => _showPhotoPreview(url, name),
+            child: Image.network(
+              url,
+              width: 110,
+              height: 110,
+              fit: BoxFit.cover,
+              semanticLabel: 'Report photo: $name',
+              errorBuilder: (_, _, _) => failed,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openReviewDialog(Map report) async {
-    String nextStatus = _normalizeStatus(report['status']);
-    if (!_statusOptions.contains(nextStatus) || nextStatus == 'All') {
-      nextStatus = 'Submitted';
-    }
+    final choices = nextReportStatuses(report['status'].toString());
+    final isFinal = choices.isEmpty;
+    String nextStatus = isFinal ? report['status'].toString() : choices.first;
     final responseController = TextEditingController(text: (report['adminResponse'] ?? '').toString());
-    final photos = (report['photos'] is List) ? (report['photos'] as List) : [];
+    final photos = report['photos'] as List;
+    final links = [
+      for (final p in photos)
+        Future.sync(() => _source.photoUrl((p['storage_path'] ?? '').toString())),
+    ];
+    for (final link in links) {
+      link.ignore(); // the tile shows the failure
+    }
     bool saving = false;
+    String? saveError;
 
     await showDialog(
       context: context,
+      barrierDismissible: false, // a stray click must not lose the response
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
@@ -473,42 +431,38 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                         Wrap(
                           spacing: 10,
                           runSpacing: 10,
-                          children: photos.map((p) {
-                            final url = (p['url'] ?? '').toString();
-                            final name = (p['name'] ?? 'Photo').toString();
-                            return InkWell(
-                              onTap: () => _showPhotoPreview(url, name),
-                              borderRadius: BorderRadius.circular(10),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: Image.network(
-                                  url,
-                                  width: 110,
-                                  height: 110,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    width: 110,
-                                    height: 110,
-                                    color: Colors.grey.shade200,
-                                    alignment: Alignment.center,
-                                    child: const Icon(Icons.broken_image_outlined, color: Colors.grey),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
+                          children: [
+                            for (var i = 0; i < photos.length; i++)
+                              _photoTile(photos[i] as Map, links[i]),
+                          ],
+                        ),
+                      ],
+                      if (report['photosFailed'] == true) ...[
+                        const SizedBox(height: 16),
+                        const Text(
+                          'Photos could not be loaded. Refresh the reports to try again.',
+                          style: TextStyle(color: Color(0xFFB13D35), fontSize: 13),
                         ),
                       ],
                       const SizedBox(height: 16),
+                      if (isFinal) ...[
+                        Text('Status: ${report['status']} (final)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        Text(
+                          report['adminResponse'].toString().isEmpty
+                              ? 'No response was saved.'
+                              : 'Response: ${report['adminResponse']}',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ] else ...[
                       DropdownButtonFormField(
-                        value: nextStatus,
+                        initialValue: nextStatus,
                         isExpanded: true,
                         decoration: InputDecoration(
                           labelText: 'Update report status',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
-                        items: _statusOptions
-                            .where((s) => s != 'All')
+                        items: choices
                             .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                             .toList(),
                         onChanged: (val) {
@@ -520,12 +474,21 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: responseController,
-                        maxLines: 2,
+                        maxLines: 3,
+                        maxLength: 2000,
                         decoration: InputDecoration(
-                          labelText: 'Admin response (optional)',
+                          labelText: nextStatus == 'Under Review'
+                              ? 'Admin response (optional)'
+                              : 'Admin response (required)',
+                          helperText: 'The student can see this response.',
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                         ),
                       ),
+                      ],
+                      if (saveError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(saveError!, style: const TextStyle(color: Color(0xFFB13D35), fontSize: 13)),
+                      ],
                     ],
                   ),
                 ),
@@ -533,51 +496,47 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
               actions: [
                 TextButton(
                   onPressed: saving ? null : () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
+                  child: Text(isFinal ? 'Close' : 'Cancel'),
                 ),
-                FilledButton(
+                if (!isFinal) FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: _green),
                   onPressed: saving || report['id'] == null
                       ? null
                       : () async {
-                          setDialogState(() => saving = true);
-                          try {
-                            final dbStatus = nextStatus.toLowerCase().replaceAll(' ', '_');
-                            final payload = <String, dynamic>{
-                              'status': dbStatus,
-                              'admin_response': responseController.text.trim(),
-                              'reviewed_at': DateTime.now().toIso8601String(),
-                            };
-                            final currentUserId = supabase.auth.currentUser?.id;
-                            if (currentUserId != null && currentUserId.isNotEmpty) {
-                              payload['reviewed_by'] = currentUserId;
-                            }
-
-                            await supabase
-                                .from('reports')
-                                .update(payload)
-                                .eq('id', report['id']);
-
-                            if (dialogContext.mounted) {
-                              Navigator.pop(dialogContext);
-                            }
-                            await _fetchReports();
-                            if (mounted) {
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(content: Text('Report updated to $nextStatus.')),
-                              );
-                            }
-                          } catch (e) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(content: Text('Failed to update report: $e')),
-                              );
-                            }
-                          } finally {
-                            if (dialogContext.mounted) {
-                              setDialogState(() => saving = false);
-                            }
+                          final response = responseController.text.trim();
+                          if (nextStatus != 'Under Review' && response.isEmpty) {
+                            setDialogState(() => saveError = 'Write a response for the student before closing the report.');
+                            return;
                           }
+                          setDialogState(() {
+                            saving = true;
+                            saveError = null;
+                          });
+                          try {
+                            await _source.review(
+                              reportId: report['id'].toString(),
+                              status: nextStatus,
+                              response: response,
+                              seenReviewedAt: report['reviewedAt'] as String?,
+                            );
+                          } catch (error) {
+                            // Keep the dialog and the typed response.
+                            if (dialogContext.mounted) {
+                              setDialogState(() {
+                                saving = false;
+                                saveError = ReportReviewException.from(error).message;
+                              });
+                            }
+                            return;
+                          }
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext);
+                          }
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text('Report updated to $nextStatus.')),
+                          );
+                          await _fetchReports();
                         },
                   child: Text(saving ? 'Saving...' : 'Save'),
                 ),
@@ -588,6 +547,8 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
       },
     );
 
+    // The closing animation still shows the text field for a moment.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
     responseController.dispose();
   }
 
@@ -763,6 +724,22 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
               child: Padding(
                 padding: EdgeInsets.all(40),
                 child: CircularProgressIndicator(color: _green),
+              ),
+            )
+          else if (_error != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(36),
+                child: Column(
+                  children: [
+                    Text(_error!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: _fetchReports,
+                      child: const Text('Try again'),
+                    ),
+                  ],
+                ),
               ),
             )
           else if (visibleReports.isEmpty)
