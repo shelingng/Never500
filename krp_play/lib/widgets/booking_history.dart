@@ -35,10 +35,10 @@ class BookingHistoryView extends StatefulWidget {
   });
 
   @override
-  State<BookingHistoryView> createState() => _BookingHistoryViewState();
+  State<BookingHistoryView> createState() => BookingHistoryViewState();
 }
 
-class _BookingHistoryViewState extends State<BookingHistoryView> {
+class BookingHistoryViewState extends State<BookingHistoryView> {
   late final BookingService _service = widget.service ?? BookingService();
   List<BookingOrder>? _orders;
   String? _error;
@@ -100,9 +100,12 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// Loads again but keeps the list on screen. Used by pull to refresh.
+  Future<void> reload() => _load(keepList: _orders != null);
+
+  Future<void> _load({bool keepList = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !keepList;
       _error = null;
     });
     try {
@@ -189,7 +192,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
   Widget _header(List<BookingOrder> orders, DateTime now) {
     final next = _nextSession(orders, now);
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 16, 8, 18),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [_darkGreen, Color(0xFF1F5A41)],
@@ -259,11 +262,6 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                 ],
               ],
             ),
-          ),
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: _load,
-            icon: const Icon(Icons.refresh, color: Colors.white),
           ),
         ],
       ),
@@ -432,11 +430,25 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
     OrderGroup.cancelled => (const Color(0xFFFDECEC), const Color(0xFFC62828)),
   };
 
+  /// Each ended status has its own colour, so red only means KRP closed it.
+  (Color, Color) _statusColors(String status) {
+    final s = status.toLowerCase();
+    if (s.contains('refund')) {
+      return (const Color(0xFFE7F0FA), const Color(0xFF1D5B96));
+    }
+    if (s.contains('closed') || s.contains('management')) {
+      return _badgeColors(OrderGroup.cancelled);
+    }
+    return _badgeColors(OrderGroup.past); // expired or cancelled before paying
+  }
+
   // ---------- Booking card ----------
 
   Widget _orderCard(BookingOrder order, DateTime now) {
     final group = order.groupAt(now);
-    final (badgeBg, badgeFg) = _badgeColors(group);
+    final (badgeBg, badgeFg) = group == OrderGroup.cancelled
+        ? _statusColors(order.status)
+        : _badgeColors(group);
     final facilities = {for (final s in order.sessions) s.facilityName};
     final title = facilities.isEmpty
         ? 'Booking'
@@ -572,6 +584,30 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                     // Sessions.
                     for (final session in order.sessions)
                       _sessionRow(session, showFacility: facilities.length > 1),
+                    for (final refund in order.refunds)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, bottom: 4),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.currency_exchange,
+                              size: 15,
+                              color: _green,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                refund.label,
+                                style: const TextStyle(
+                                  color: _green,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (order.holdActiveAt(now)) _holdNotice(order),
                     const SizedBox(height: 6),
                     const Divider(height: 18, color: _divider),
@@ -588,6 +624,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
 
   Widget _sessionRow(OrderSession session, {required bool showFacility}) {
     final cancelled = session.isCancelled;
+    final endedColor = _statusColors(session.status).$2;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -600,7 +637,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
           Icon(
             Icons.schedule,
             size: 16,
-            color: cancelled ? const Color(0xFFC62828) : _green,
+            color: cancelled ? endedColor : _green,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -621,7 +658,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                 Text(
                   '${_dayLabel(session.date)} · ${session.sessionStatusLabel}',
                   style: TextStyle(
-                    color: cancelled ? const Color(0xFFC62828) : _muted,
+                    color: cancelled ? endedColor : _muted,
                     fontSize: 11,
                   ),
                 ),

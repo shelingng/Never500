@@ -7,9 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/booking.dart';
 import '../models/booking_order.dart';
+import '../models/refund_policy.dart';
 import '../models/student_category.dart';
 import '../services/booking_service.dart';
 import '../widgets/booking_history.dart';
+import '../widgets/pull_to_refresh.dart';
+import '../widgets/refund_card.dart';
 import '../widgets/report_status.dart';
 
 part 'profile_sections.dart';
@@ -140,10 +143,12 @@ class _ProfileScreenState extends _ProfileSectionsState {
                     dateTime:
                         '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
                     description: desc,
-                    adminResponse: (row['admin_response'] ?? '').toString().trim(),
-                respondedAt: DateTime.tryParse(
-                  (row['reviewed_at'] ?? '').toString(),
-                ),
+                    adminResponse: (row['admin_response'] ?? '')
+                        .toString()
+                        .trim(),
+                    respondedAt: DateTime.tryParse(
+                      (row['reviewed_at'] ?? '').toString(),
+                    ),
                     photos: prototypePhotoCache[desc] ?? const [],
                     status: row['status'] == 'submitted'
                         ? 'Submitted'
@@ -187,60 +192,68 @@ class _ProfileScreenState extends _ProfileSectionsState {
     if (widget.navigationSection) {
       return ColoredBox(
         color: const Color(0xFFF4F6F4),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-          children: [
-            if (widget.initialTab == 0) ...[
-              _header(),
-              const SizedBox(height: 20),
-              _personalDetails(),
-            ],
-            if (widget.initialTab == 1) ...[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _tabButton('Bookings', 1),
-                    _tabButton('Refund status', 2),
-                  ],
+        child: PullToRefresh(
+          onRefresh: _refreshSection,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
+            children: [
+              if (widget.initialTab == 0) ...[
+                _header(),
+                const SizedBox(height: 20),
+                _personalDetails(),
+              ],
+              if (widget.initialTab == 1) ...[
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _tabButton('Bookings', 1),
+                      _tabButton('Refund status', 2),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
-              if (_tab == 1) _myBookings(),
-              if (_tab == 2) _refundRequests(),
+                const SizedBox(height: 20),
+                if (_tab == 1) _myBookings(),
+                if (_tab == 2) _refundRequests(),
+              ],
+              if (widget.initialTab == 3) _myReports(),
             ],
-            if (widget.initialTab == 3) _myReports(),
-          ],
+          ),
         ),
       );
     }
     return ColoredBox(
       color: const Color(0xFFF4F6F4),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-        children: [
-          _header(),
-          const SizedBox(height: 18),
-          SizedBox(
-            height: 44,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _tabButton('Personal details', 0),
-                  _tabButton('My bookings', 1),
-                  _tabButton('Refund status', 2),
-                  _tabButton('My reports', 3),
-                ],
+      child: PullToRefresh(
+        onRefresh: _refreshSection,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+          children: [
+            _header(),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 44,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _tabButton('Personal details', 0),
+                    _tabButton('My bookings', 1),
+                    _tabButton('Refund status', 2),
+                    _tabButton('My reports', 3),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          if (_tab == 0) _personalDetails(),
-          if (_tab == 1) _myBookings(),
-          if (_tab == 2) _refundRequests(),
-          if (_tab == 3) _myReports(),
-        ],
+            const SizedBox(height: 16),
+            if (_tab == 0) _personalDetails(),
+            if (_tab == 1) _myBookings(),
+            if (_tab == 2) _refundRequests(),
+            if (_tab == 3) _myReports(),
+          ],
+        ),
       ),
     );
   }
@@ -521,5 +534,15 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
   // SCRUM-48: saved orders with every session and payment, grouped into
   // upcoming / pending / past / cancelled (lib/widgets/booking_history.dart).
-  Widget _myBookings() => const BookingHistoryView();
+  final _history = GlobalKey<BookingHistoryViewState>();
+
+  Widget _myBookings() => BookingHistoryView(key: _history);
+
+  /// Pull down: reload what this page shows.
+  Future<void> _refreshSection() async {
+    if (_tab == 3) return _fetchLiveReports();
+    await _history.currentState?.reload();
+    await _loadLiveBookings();
+    if (mounted) setState(() {}); // the refund list loads again
+  }
 }

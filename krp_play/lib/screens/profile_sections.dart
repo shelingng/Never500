@@ -161,20 +161,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            tooltip: 'Refresh refund status',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {}),
-          ),
-        ),
         _card(
           color: const Color(0xFFEFF4EF),
-          child: const Text(
-            'Students cannot cancel bookings or submit refund requests. KRP Management handles eligible refunds when a booked facility is closed, under maintenance, or otherwise unavailable. Students can view refund progress here.',
-            style: TextStyle(height: 1.4),
-          ),
+          child: const Text(studentRefundPolicy, style: TextStyle(height: 1.4)),
         ),
         const SizedBox(height: 12),
         FutureBuilder<List<dynamic>>(
@@ -228,97 +217,29 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                     order?['facility_name']?.toString() ??
                     linkedBooking?.facilityName ??
                     'Sports Facility';
-                final facility = [
-                  facilityName,
-                  if (slot != null)
-                    '${slot['slot_date']} · ${slot['start_time']} - ${slot['end_time']}',
-                ].join('\n');
                 final reason = (r['reason'] ?? 'Facility closure or disruption')
                     .toString();
-                final method = (r['refund_method'] ?? 'Bank Transfer')
-                    .toString();
-                final channel = (r['refund_channel'] ?? '').toString().trim();
-                final displayMethod = channel.isNotEmpty
-                    ? '$method · $channel'
-                    : method;
-                final rawStatus = (r['status'] ?? 'awaiting_action')
-                    .toString()
-                    .trim()
-                    .toLowerCase();
-                final badgeLabel = switch (rawStatus) {
-                  'refunded' => 'REFUNDED',
-                  'failed' => 'FAILED',
-                  'processing' => 'PROCESSING',
-                  _ => 'AWAITING ACTION',
-                };
-                final amountVal = r['amount'] is num
-                    ? (r['amount'] as num).toDouble()
-                    : (double.tryParse(r['amount']?.toString() ?? '') ?? 0);
-
-                return _refundCard(
-                  displayId,
-                  facility,
-                  reason,
-                  displayMethod,
-                  'RM ${amountVal.toStringAsFixed(2)}',
-                  badgeLabel,
+                return RefundCard(
+                  reference: displayId,
+                  amount: num.tryParse('${r['amount']}') ?? 0,
+                  status: (r['status'] ?? '').toString().trim().toLowerCase(),
+                  facility: facilityName,
+                  session: slot == null
+                      ? ''
+                      : '${formatKlDate(DateTime.parse('${slot['slot_date']}'))} · '
+                            '${formatSessionTime('${slot['start_time']}')} - '
+                            '${formatSessionTime('${slot['end_time']}')}',
+                  reason: reason,
+                  remark: (r['manual_remark'] ?? '').toString().trim(),
+                  proofPath: (r['proof_path'] ?? '').toString().trim(),
+                  failureReason: (r['failure_reason'] ?? '').toString().trim(),
+                  completedAt: DateTime.tryParse('${r['completed_at']}'),
                 );
               }).toList(),
             );
           },
         ),
       ],
-    );
-  }
-
-  Widget _refundCard(
-    String id,
-    String court,
-    String reason,
-    String method,
-    String amount,
-    String status,
-  ) {
-    final color = status == 'REFUNDED'
-        ? _green
-        : status == 'FAILED'
-        ? const Color(0xFFB3261E)
-        : const Color(0xFFB36B00);
-    final background = status == 'REFUNDED'
-        ? _pale
-        : status == 'FAILED'
-        ? const Color(0xFFFCE8E6)
-        : const Color(0xFFFFF0D8);
-    return _card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  id,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              _badge(status, background, color),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            court,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          _labelValue('Reason', reason),
-          _labelValue('Refund method', method),
-          _labelValue('Amount', amount),
-        ],
-      ),
     );
   }
 
@@ -1001,44 +922,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       ),
       const Divider(height: 1, color: Color(0xFF45635A)),
     ],
-  );
-
-  Widget _labelValue(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 112,
-          child: Text(
-            label,
-            style: const TextStyle(color: Colors.black54, fontSize: 12),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _badge(String text, Color background, Color foreground) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(
-      text,
-      style: TextStyle(
-        color: foreground,
-        fontSize: 10,
-        fontWeight: FontWeight.bold,
-      ),
-    ),
   );
 
   Widget _empty(IconData icon, String title, String subtitle) => _card(

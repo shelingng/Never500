@@ -3,6 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../models/booking_order.dart' show formatKlDate, formatSessionTime;
+import '../../models/refund_policy.dart';
+import '../../services/refund_proof.dart';
+import '../../widgets/refund_card.dart';
+import 'refund_record_dialog.dart';
+import '../../widgets/pull_to_refresh.dart';
+
 typedef JsonMap = Map<String, dynamic>;
 
 class AdminRefundsTab extends StatefulWidget {
@@ -15,7 +22,6 @@ class AdminRefundsTab extends StatefulWidget {
 class _AdminRefundsTabState extends State<AdminRefundsTab> {
   static const _green = Color(0xFF173F32);
   static const _lime = Color(0xFFD2F865);
-  static const _bgLight = Color(0xFFF7F9F7);
   final supabase = Supabase.instance.client;
 
   bool _isLoading = true;
@@ -139,7 +145,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
           !isEmptyAdminBlock &&
           !refundedBookingIds.contains(bookingId)) {
         final amount = _parseAmount(b['total_amount'] ?? b['amount']);
-        final nowIso = DateTime.now().toIso8601String();
+        final nowIso = DateTime.now().toUtc().toIso8601String();
         final adminId = supabase.auth.currentUser?.id;
         final shortSuffix = bookingId.length >= 6
             ? bookingId.substring(0, 6).toUpperCase()
@@ -421,7 +427,8 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
         ],
       ),
     );
-    controller.dispose();
+    // The closing animation still shows the text field for a moment.
+    Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
     return result;
   }
 
@@ -429,40 +436,78 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
     final id = refund['id'];
     if (id == null) return;
 
-    final refCode = (refund['refund_reference'] ?? refund['id'] ?? 'REF')
-        .toString();
+    final refCode = shortRefundReference(
+      (refund['refund_reference'] ?? refund['id'] ?? 'REF').toString(),
+    );
 
-    String? manualRemark;
     String? failureReason;
 
     if (newStatus == 'refunded') {
-      manualRemark = await _askTextInput(
-        title: 'Manual Completion Remark',
-        prompt: 'Enter manual_remark before marking $refCode as Refunded:',
-        label: 'Manual Remark',
-        initialValue:
-            (refund['manual_remark'] ?? 'Refunded manually via bank transfer')
-                .toString(),
-        confirmLabel: 'Confirm Refunded',
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => RefundRecordDialog(
+          refundReference: refCode,
+          amount: 'RM ${_parseAmount(refund['amount']).toStringAsFixed(2)}',
+          onSave: (remark, photo) async {
+            final path = await RefundProof.upload(id.toString(), photo);
+            await _saveStatus(
+              refund,
+              newStatus,
+              manualRemark: remark,
+              proofPath: path,
+            );
+          },
+        ),
       );
-      if (manualRemark == null || manualRemark.isEmpty) return;
+      if (saved != true || !mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Refund recorded.')));
+      await _fetchRefunds();
+      return;
     } else if (newStatus == 'failed') {
       failureReason = await _askTextInput(
-        title: 'Failure Reason',
-        prompt: 'Enter failure_reason for marking $refCode as Failed:',
-        label: 'Failure Reason',
+        title: 'Could not refund',
+        prompt: 'Why could $refCode not be paid back? The student can see this.',
+        label: 'Reason',
         initialValue:
-            (refund['failure_reason'] ?? 'Transfer failed during processing')
-                .toString(),
-        confirmLabel: 'Confirm Failed',
+            (refund['failure_reason'] ?? '').toString(),
+        confirmLabel: 'Save',
       );
       if (failureReason == null || failureReason.isEmpty) return;
     }
 
     setState(() => _isLoading = true);
     try {
+      await _saveStatus(refund, newStatus, failureReason: failureReason);
+      await _fetchRefunds();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Saved as could not refund.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to update refund: $e')));
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
+  /// Saves the new status. Throws when the refund itself was not saved.
+  Future<void> _saveStatus(
+    JsonMap refund,
+    String newStatus, {
+    String? manualRemark,
+    String? failureReason,
+    String? proofPath,
+  }) async {
+      final id = refund['id'];
       final previousStatus = refund['status']?.toString();
-      final nowIso = DateTime.now().toIso8601String();
+      final nowIso = DateTime.now().toUtc().toIso8601String();
       final adminId = supabase.auth.currentUser?.id;
 
       final updateMap = <String, dynamic>{
@@ -472,12 +517,19 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
         if (newStatus == 'processing') 'initiated_at': nowIso,
         if (newStatus == 'refunded') ...{
           'manual_remark': manualRemark,
+          'proof_path': proofPath,
           'completed_at': nowIso,
         },
         if (newStatus == 'failed') 'failure_reason': failureReason,
       };
 
-      await supabase.from('refunds').update(updateMap).eq('id', id);
+      // Nothing is returned when the row is missing or not allowed.
+      final updated = await supabase
+          .from('refunds')
+          .update(updateMap)
+          .eq('id', id)
+          .select('id');
+      if (updated.isEmpty) throw StateError('Refund was not updated.');
 
       final bookingId = refund['booking_id']?.toString().trim();
       if (newStatus == 'refunded' &&
@@ -497,7 +549,22 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
               currentBookingStatus.contains('closed') ||
               currentBookingStatus.contains('maintenance');
 
-          if (!isAlreadyClosed) {
+          // SCRUM-32: refunding one session must not end the whole booking.
+          final items = await supabase
+              .from('booking_items')
+              .select('status')
+              .eq('booking_id', bookingId);
+          final otherRefunds = await supabase
+              .from('refunds')
+              .select('status')
+              .eq('booking_id', bookingId)
+              .neq('id', id);
+          final fullyRefunded = isBookingFullyRefunded(
+            sessionStatuses: items.map((i) => '${i['status']}'),
+            otherRefundStatuses: otherRefunds.map((r) => '${r['status']}'),
+          );
+
+          if (!isAlreadyClosed && fullyRefunded) {
             await supabase
                 .from('bookings')
                 .update({'status': 'Refunded'})
@@ -520,122 +587,40 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
         });
       } catch (_) {}
 
-      await _fetchRefunds();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Refund updated to "${_formatStatusLabel(newStatus)}".',
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed to update refund: $e')));
-        setState(() => _isLoading = false);
-      }
-    }
   }
 
-  String _formatStatusLabel(String status) {
-    switch (status.trim().toLowerCase()) {
-      case 'awaiting_action':
-        return 'Awaiting Action';
-      case 'processing':
-        return 'Processing';
-      case 'refunded':
-        return 'Refunded';
-      case 'failed':
-        return 'Failed';
-      default:
-        return status;
-    }
+  /// `16 Dec 2026 · 9:00 PM` from database values.
+  String _sessionLabel(String date, String times) {
+    final day = DateTime.tryParse(date);
+    final dbTime = RegExp(r'\d{2}:\d{2}:\d{2}');
+    return [
+      if (day != null) formatKlDate(day) else if (date != '-') date,
+      if (times.isNotEmpty && times != '-')
+        times.replaceAllMapped(dbTime, (m) => formatSessionTime(m[0]!)),
+    ].join(' · ');
   }
 
   List<JsonMap> _getFilteredRefunds() {
-    if (_selectedFilter == 'All') return _refunds;
-    final target = _selectedFilter.toLowerCase().replaceAll(' ', '_');
-    return _refunds.where((r) {
-      final st = (r['status'] ?? '').toString().trim().toLowerCase();
-      return st == target;
-    }).toList();
-  }
-
-  Color _badgeBgColor(String status) {
-    switch (status.trim().toLowerCase()) {
-      case 'refunded':
-        return const Color(0xFFE6F4EA);
-      case 'processing':
-        return const Color(0xFFE8F0FE);
-      case 'failed':
-        return const Color(0xFFFCE8E6);
-      default:
-        return const Color(0xFFFEF7E0);
-    }
-  }
-
-  Color _badgeTextColor(String status) {
-    switch (status.trim().toLowerCase()) {
-      case 'refunded':
-        return const Color(0xFF137333);
-      case 'processing':
-        return const Color(0xFF1967D2);
-      case 'failed':
-        return const Color(0xFFC5221F);
-      default:
-        return const Color(0xFF9A6700);
-    }
-  }
-
-  Widget _detailCell(IconData icon, String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 16, color: _green),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Colors.grey.shade600,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF1A251E),
-                ),
-              ),
-            ],
+    final statuses = refundFilters[_selectedFilter] ?? const [];
+    if (statuses.isEmpty) return _refunds;
+    return _refunds
+        .where(
+          (r) => statuses.contains(
+            (r['status'] ?? '').toString().trim().toLowerCase(),
           ),
-        ),
-      ],
-    );
+        )
+        .toList();
   }
 
   @override
   Widget build(BuildContext context) {
     final visibleList = _getFilteredRefunds();
-    const filters = [
-      'All',
-      'Awaiting Action',
-      'Processing',
-      'Refunded',
-      'Failed',
-    ];
+    final filters = refundFilters.keys;
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: () => _fetchRefunds(showLoader: false),
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -649,7 +634,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'REFUND & CANCELLATION QUEUE',
+                      'REFUNDS',
                       style: TextStyle(
                         color: _green,
                         fontWeight: FontWeight.w700,
@@ -668,22 +653,10 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Review refunds triggered by closed sports sessions.',
+                      'Pay refunds back by hand, then record them here with a photo.',
                       style: TextStyle(fontSize: 13.5, color: Colors.grey),
                     ),
                   ],
-                ),
-              ),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFDCE4DF)),
-                ),
-                child: IconButton(
-                  icon: const Icon(Icons.refresh, color: _green),
-                  onPressed: _fetchRefunds,
-                  tooltip: 'Refresh refunds',
                 ),
               ),
             ],
@@ -696,6 +669,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
               final active = _selectedFilter == f;
               return ChoiceChip(
                 label: Text(f),
+                showCheckmark: false,
                 selected: active,
                 selectedColor: _green,
                 backgroundColor: Colors.white,
@@ -748,236 +722,38 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
             )
           else
             ...visibleList.map((refund) {
-              final refCode =
-                  (refund['refund_reference'] ?? refund['id'] ?? 'REF')
-                      .toString();
-              final amountNum = _parseAmount(refund['amount']);
-              final status = (refund['status'] ?? 'awaiting_action')
-                  .toString()
-                  .trim();
-              final statusLower = status.toLowerCase();
-              final reason = (refund['reason'] ?? '').toString();
-              final manualRemark = (refund['manual_remark'] ?? '').toString();
-              final failureReason = (refund['failure_reason'] ?? '').toString();
               final details = refund['_details'] is Map
                   ? JsonMap.from(refund['_details'] as Map)
                   : <String, dynamic>{};
+              String text(Map from, String key) =>
+                  (from[key] ?? '').toString().trim();
+              final matric = text(details, 'matric');
+              final name = text(details, 'studentName');
 
-              final studentName = (details['studentName'] ?? 'Unknown Student')
-                  .toString();
-              final matric = (details['matric'] ?? '').toString();
-              final studentDisplay = matric.isNotEmpty
-                  ? '$studentName · $matric'
-                  : studentName;
-              final facility = (details['facility'] ?? 'Unknown Facility')
-                  .toString();
-              final dateBooked = (details['date'] ?? '-').toString();
-              final timeBooked = (details['time'] ?? '-').toString();
-
-              final isRefunded = statusLower == 'refunded';
-
-              return Container(
-                margin: const EdgeInsets.only(bottom: 14),
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE2E8E3)),
+              return RefundCard(
+                reference: (refund['refund_reference'] ?? refund['id'] ?? 'REF')
+                    .toString(),
+                amount: _parseAmount(refund['amount']),
+                status: text(refund, 'status').toLowerCase(),
+                student: matric.isEmpty ? name : '$name · $matric',
+                facility: text(details, 'facility'),
+                session: _sessionLabel(
+                  text(details, 'date'),
+                  text(details, 'time'),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              refCode,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 16,
-                                color: _green,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _badgeBgColor(status),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                _formatStatusLabel(status),
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: _badgeTextColor(status),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _bgLight,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            'RM ${amountNum.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              color: _green,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: _bgLight,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _detailCell(
-                                  Icons.person_outline,
-                                  'Student',
-                                  studentDisplay,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _detailCell(
-                                  Icons.sports_tennis_outlined,
-                                  'Facility Booked',
-                                  facility,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _detailCell(
-                                  Icons.calendar_today_outlined,
-                                  'Date Booked',
-                                  dateBooked,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _detailCell(
-                                  Icons.schedule_outlined,
-                                  'Time Booked',
-                                  timeBooked,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (reason.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        reason,
-                        style: TextStyle(
-                          color: Colors.grey.shade600,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                    if (manualRemark.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'Remark: $manualRemark',
-                        style: const TextStyle(
-                          color: Color(0xFF137333),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                    if (failureReason.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'Failure Reason: $failureReason',
-                        style: TextStyle(
-                          color: Colors.red.shade700,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (statusLower == 'awaiting_action')
-                          OutlinedButton(
-                            onPressed: () =>
-                                _updateStatus(refund, 'processing'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFF1967D2),
-                              side: const BorderSide(color: Color(0xFFD2E3FC)),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            child: const Text('Start Processing'),
-                          ),
-                        if (statusLower != 'failed' && !isRefunded)
-                          TextButton(
-                            onPressed: () => _updateStatus(refund, 'failed'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.red.shade700,
-                            ),
-                            child: const Text('Mark Failed'),
-                          ),
-                        FilledButton.icon(
-                          onPressed: isRefunded
-                              ? null
-                              : () => _updateStatus(refund, 'refunded'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _green,
-                            foregroundColor: _lime,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.check_circle_outline,
-                            size: 18,
-                          ),
-                          label: Text(
-                            isRefunded ? 'Refunded' : 'Mark Refunded',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                reason: text(refund, 'reason'),
+                remark: text(refund, 'manual_remark'),
+                proofPath: text(refund, 'proof_path'),
+                failureReason: text(refund, 'failure_reason'),
+                createdAt: DateTime.tryParse(text(refund, 'created_at')),
+                completedAt: DateTime.tryParse(text(refund, 'completed_at')),
+                onRecord: () => _updateStatus(refund, 'refunded'),
+                onFailed: () => _updateStatus(refund, 'failed'),
               );
             }),
         ],
       ),
+    ),
     );
   }
 }

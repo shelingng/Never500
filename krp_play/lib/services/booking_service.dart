@@ -327,9 +327,24 @@ class BookingService {
         )
         .eq('user_id', user.id)
         .order('created_at', ascending: false);
+    // SCRUM-32: refunds are extra detail. If they cannot be read, the bookings
+    // are still shown; the Refund status tab reports its own errors.
+    final refunds = <String, List<JsonMap>>{};
+    try {
+      final refundRows = await _supabase
+          .from('refunds')
+          .select('booking_id, amount, status, bookings!inner(user_id)')
+          .eq('bookings.user_id', user.id);
+      for (final r in refundRows) {
+        refunds.putIfAbsent(r['booking_id'].toString(), () => []).add(r);
+      }
+    } catch (_) {}
     return [
       for (final row in rows as List)
-        BookingOrder.fromRow(JsonMap.from(row as Map)),
+        BookingOrder.fromRow({
+          ...JsonMap.from(row as Map),
+          'refunds': refunds[row['id'].toString()] ?? const [],
+        }),
     ];
   }
 

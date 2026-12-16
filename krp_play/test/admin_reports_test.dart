@@ -349,7 +349,7 @@ void main() {
     await tap(tester, 'Cancel');
 
     fake.rows = [report(attachments: null)];
-    await tester.tap(find.byTooltip('Refresh reports'));
+    await tester.fling(find.text('User reports'), const Offset(0, 400), 1000);
     await tester.pumpAndSettle();
     await tap(tester, 'View / Update');
     expect(find.textContaining('Photos could not be loaded'), findsOneWidget);

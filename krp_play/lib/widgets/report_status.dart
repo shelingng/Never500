@@ -40,16 +40,42 @@ class ReportStatusBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = reportStatusStyle(status);
+    return StatusBanner(
+      color: style.color,
+      icon: style.icon,
+      label: status,
+      trailing: trailing ?? style.hint,
+    );
+  }
+}
+
+/// Coloured strip with a status on the left and a short text on the right.
+class StatusBanner extends StatelessWidget {
+  final Color color;
+  final IconData icon;
+  final String label;
+  final String trailing;
+
+  const StatusBanner({
+    super.key,
+    required this.color,
+    required this.icon,
+    required this.label,
+    required this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      color: style.color,
+      color: color,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
-          Icon(style.icon, size: 20, color: Colors.white),
+          Icon(icon, size: 20, color: Colors.white),
           const SizedBox(width: 8),
           Text(
-            status,
+            label,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 15,
@@ -59,7 +85,7 @@ class ReportStatusBanner extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              trailing ?? style.hint,
+              trailing,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
@@ -76,22 +102,23 @@ class ReportStatusBanner extends StatelessWidget {
 class ReportMetaRow extends StatelessWidget {
   final IconData icon;
   final String text;
+  final Color? color;
 
-  const ReportMetaRow(this.icon, this.text, {super.key});
+  const ReportMetaRow(this.icon, this.text, {super.key, this.color});
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(top: 6),
     child: Row(
       children: [
-        Icon(icon, size: 16, color: _muted),
+        Icon(icon, size: 16, color: color ?? _muted),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: _ink, fontSize: 13),
+            style: TextStyle(color: color ?? _ink, fontSize: 13),
           ),
         ),
       ],
