@@ -26,7 +26,7 @@ class BookingHistoryView extends StatefulWidget {
   /// Overridable for tests; real use is the current time.
   final DateTime Function()? clock;
 
-  /// Opens the Billplz page. Overridable for tests; real use opens a new tab.
+  /// Opens the checkout page. Overridable for tests; real use opens a new tab.
   final Future<bool> Function(Uri url)? openUrl;
 
   const BookingHistoryView({super.key, this.service, this.clock, this.openUrl});
@@ -54,15 +54,20 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
               ))
           .call(url);
 
-  // SCRUM-48 (S14): reopen the Billplz page for a booking that is still held.
-  // The backend returns the existing bill if there is one, so paying again
-  // never creates a second charge.
+  // Reopen the existing HitPay sandbox checkout. The edge function reads the
+  // stored request first, so paying again does not create a second charge.
   Future<void> _payNow(BookingOrder order) async {
     if (_opening.contains(order.id)) return;
     setState(() => _opening.add(order.id));
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final url = await _service.createBillplzPayment(order.id);
+      final created = await _service.createHitpayPayment(order.id);
+      final url = created['paymentUrl']?.toString();
+      if (url == null || !BookingService.isSandboxCheckoutUrl(url)) {
+        throw const PaymentException(
+          'HitPay did not return a sandbox checkout page.',
+        );
+      }
       final opened = await _open(Uri.parse(url));
       messenger.showSnackBar(
         SnackBar(
@@ -727,8 +732,7 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
             ],
           ),
           const SizedBox(height: 14),
-          if (_service.usesRealPayment) ...[
-            SizedBox(
+          SizedBox(
               height: 48,
               child: FilledButton.icon(
                 key: ValueKey('pay-${order.id}'),
@@ -779,17 +783,11 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                 ),
               ),
             ),
-            const Text(
-              'Secure payment by Billplz (FPX). Opens in a new tab.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: _muted, fontSize: 11),
-            ),
-          ] else
-            const Text(
-              'Online payment is not set up in this app run. '
-              'Start the app with the payment backend to pay.',
-              style: TextStyle(color: amber, fontSize: 11),
-            ),
+          const Text(
+            'SANDBOX / TEST PAYMENT. Opens the HitPay sandbox checkout.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted, fontSize: 11),
+          ),
         ],
       ),
     );

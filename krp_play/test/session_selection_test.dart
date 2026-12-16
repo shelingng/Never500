@@ -243,7 +243,6 @@ void main() {
     await tapText(tester, 'View order');
     expect(find.text('5:00 PM - 7:00 PM'), findsOneWidget);
     await tapText(tester, 'Pay RM12.00');
-    await tapText(tester, 'E-Wallet');
     await tapText(tester, 'Pay Now');
     expect(fake.submitted.single.timeSlots, ['5:00 PM', '6:00 PM']);
     expect(fake.submitted.single.totalPrice, 12);

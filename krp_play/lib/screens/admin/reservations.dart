@@ -185,7 +185,11 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             final payments = b['payments'] as List? ?? const [];
             final references = <String>{};
             for (final payment in payments) {
-              for (final key in ['transaction_reference', 'billplz_id']) {
+              for (final key in [
+                'transaction_reference',
+                'billplz_id',
+                'hitpay_payment_request_id',
+              ]) {
                 final value = payment[key]?.toString().trim() ?? '';
                 if (value.isNotEmpty) references.add(value);
               }
@@ -484,6 +488,11 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                   _detailRow(
                     'Billplz bill ID',
                     paymentRows[i]['billplz_id']?.toString() ?? 'Not recorded',
+                  ),
+                  _detailRow(
+                    'HitPay request ID',
+                    paymentRows[i]['hitpay_payment_request_id']?.toString() ??
+                        'Not recorded',
                   ),
                   _detailRow(
                     'Paid at',

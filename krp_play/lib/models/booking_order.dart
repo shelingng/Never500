@@ -144,11 +144,14 @@ class OrderPayment {
   bool get isDemo =>
       status == 'simulated_success' || gateway == 'prototype_demo';
 
-  String get methodLabel => switch (method) {
-    'fpx' => 'FPX online banking',
-    'touch_n_go_ewallet' => "Touch 'n Go eWallet",
-    _ => method ?? '-',
-  };
+  String get methodLabel {
+    if (gateway == 'hitpay') return 'HitPay sandbox';
+    return switch (method) {
+      'fpx' => 'FPX online banking',
+      'touch_n_go_ewallet' => "Touch 'n Go eWallet",
+      _ => method ?? '-',
+    };
+  }
 }
 
 class BookingOrder {
@@ -224,8 +227,11 @@ class BookingOrder {
             status: (p['status'] ?? '').toString().toLowerCase(),
             method: p['payment_method']?.toString(),
             gateway: p['payment_gateway']?.toString(),
-            reference: (p['transaction_reference'] ?? p['billplz_id'])
-                ?.toString(),
+            reference:
+                (p['transaction_reference'] ??
+                        p['hitpay_payment_request_id'] ??
+                        p['billplz_id'])
+                    ?.toString(),
             paidAt: _parseInstant(p['paid_at']),
             amount: _parseNum(p['amount']),
           );

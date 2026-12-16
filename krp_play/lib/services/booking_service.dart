@@ -251,6 +251,58 @@ class BookingService {
     return _checkout(cart, requestId: requestId);
   }
 
+  static const sandboxCheckoutHosts = {
+    'checkout.sandbox.hit-pay.com',
+    'securecheckout.sandbox.hit-pay.com',
+  };
+
+  static bool isSandboxCheckoutUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    return sandboxCheckoutHosts.contains(uri.host);
+  }
+
+  Future<Map<String, dynamic>> createHitpayPayment(String bookingId) {
+    return _invokeHitpay('create-hitpay-payment', bookingId);
+  }
+
+  Future<Map<String, dynamic>> getHitpayPaymentStatus(String bookingId) {
+    return _invokeHitpay('hitpay-payment-status', bookingId);
+  }
+
+  Future<Map<String, dynamic>> _invokeHitpay(
+    String functionName,
+    String bookingId,
+  ) async {
+    if (_supabase.auth.currentSession == null) {
+      throw const PaymentException('Sign in to pay.');
+    }
+    try {
+      final response = await _supabase.functions.invoke(
+        functionName,
+        body: {'bookingId': bookingId},
+      );
+      final data = response.data;
+      if (data is! Map) {
+        throw const PaymentException('Payment could not be started.');
+      }
+      return Map<String, dynamic>.from(data);
+    } on FunctionException catch (error) {
+      throw PaymentException(_functionMessage(error));
+    }
+  }
+
+  String _functionMessage(FunctionException error) {
+    final details = error.details;
+    if (details is Map && details['error'] != null) {
+      return details['error'].toString();
+    }
+    if (details is String && details.trim().isNotEmpty) return details.trim();
+    return 'Payment could not be started.';
+  }
+
   Future<JsonMap> demoPayCart(
     List<Booking> cart, {
     required String requestId,
@@ -297,17 +349,36 @@ class BookingService {
     );
   }
 
+  static const _bookingItems =
+      'booking_items(price, status, '
+      'time_slots(slot_date, start_time, end_time, facilities(name)))';
+  static const _hitpayPayments =
+      'payments(status, payment_method, payment_gateway, paid_at, '
+      'transaction_reference, billplz_id, hitpay_payment_request_id, '
+      'hitpay_payment_method, currency, amount)';
+  static const _legacyPayments =
+      'payments(status, payment_method, payment_gateway, paid_at, '
+      'transaction_reference, billplz_id, amount)';
+
   Future<List<Booking>> getUserBookings() async {
     final user = _supabase.auth.currentUser;
     if (user == null) return <Booking>[];
-    final response = await _supabase
-        .from('bookings')
-        .select(
-          '*, booking_items(price,status,time_slots(slot_date,start_time,facilities(name))), payments(status,paid_at,transaction_reference,billplz_id)',
-        )
-        .eq('user_id', user.id)
-        .order('created_at', ascending: false);
-    return _unpackBookings(response as List<dynamic>);
+    try {
+      final response = await _supabase
+          .from('bookings')
+          .select('*, $_bookingItems, $_hitpayPayments')
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false);
+      return _unpackBookings(response as List<dynamic>);
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
+      final response = await _supabase
+          .from('bookings')
+          .select('*, $_bookingItems, $_legacyPayments')
+          .eq('user_id', user.id)
+          .order('created_at', ascending: false);
+      return _unpackBookings(response as List<dynamic>);
+    }
   }
 
   /// SCRUM-48: the signed-in student's own orders, newest first, each with
@@ -315,18 +386,7 @@ class BookingService {
   Future<List<BookingOrder>> getMyOrders() async {
     final user = _supabase.auth.currentUser;
     if (user == null) throw StateError('Sign in to see your bookings.');
-    final rows = await _supabase
-        .from('bookings')
-        .select(
-          'id, booking_reference, status, total_amount, payment_deadline, '
-          'created_at, is_demo, facility_name, booking_date, start_time, '
-          'booking_items(price, status, '
-          'time_slots(slot_date, start_time, end_time, facilities(name))), '
-          'payments(status, payment_method, payment_gateway, '
-          'transaction_reference, billplz_id, paid_at, amount)',
-        )
-        .eq('user_id', user.id)
-        .order('created_at', ascending: false);
+    final rows = await _loadMyOrderRows(user.id);
     // SCRUM-32: refunds are extra detail. If they cannot be read, the bookings
     // are still shown; the Refund status tab reports its own errors.
     final refunds = <String, List<JsonMap>>{};
@@ -343,12 +403,33 @@ class BookingService {
       }
     } catch (_) {}
     return [
-      for (final row in rows as List)
+      for (final row in rows)
         BookingOrder.fromRow({
           ...JsonMap.from(row as Map),
           'refunds': refunds[row['id'].toString()] ?? const [],
         }),
     ];
+  }
+
+  Future<List<dynamic>> _loadMyOrderRows(String userId) async {
+    const bookingColumns =
+        'id, booking_reference, status, total_amount, payment_deadline, '
+        'created_at, is_demo, facility_name, booking_date, start_time, '
+        '$_bookingItems, ';
+    try {
+      return await _supabase
+          .from('bookings')
+          .select('$bookingColumns$_hitpayPayments')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
+      return await _supabase
+          .from('bookings')
+          .select('$bookingColumns$_legacyPayments')
+          .eq('user_id', userId)
+          .order('created_at', ascending: false);
+    }
   }
 
   String _facilityMatchKey(String raw) {
@@ -625,17 +706,22 @@ class BookingService {
           !deadline.isAfter(DateTime.now())) {
         status = 'expired';
       }
+      final paid = (row['payments'] as List? ?? [])
+          .cast<Map>()
+          .where((p) => p['status'] == 'paid')
+          .firstOrNull;
+      final gateway = paid?['payment_gateway']?.toString();
+      final method = paid?['hitpay_payment_method']?.toString();
       final label = switch (status) {
-        'confirmed' =>
-          row['is_demo'] == true ? 'Demo paid & confirmed' : 'Paid & Confirmed',
+        'confirmed' => gateway == 'hitpay'
+            ? 'Paid & Confirmed · SANDBOX${method == null || method.isEmpty ? '' : ' · $method'}'
+            : row['is_demo'] == true
+            ? 'Demo paid & confirmed'
+            : 'Paid & Confirmed',
         'pending_payment' => 'Reserved - awaiting payment',
         'expired' => 'Expired - unpaid',
         _ => status,
       };
-      final paid = (row['payments'] as List? ?? [])
-          .cast()
-          .where((p) => p['status'] == 'paid')
-          .firstOrNull;
       final groups = <String, List>{};
       for (final raw in (row['booking_items'] as List? ?? [])) {
         final item = JsonMap.from(raw as Map);
@@ -659,7 +745,10 @@ class BookingService {
             id: row['id'],
             reference: row['booking_reference'],
             paidAt: paid?['paid_at'],
-            paymentRef: paid?['transaction_reference'] ?? paid?['billplz_id'],
+            paymentRef:
+                paid?['transaction_reference'] ??
+                paid?['hitpay_payment_request_id'] ??
+                paid?['billplz_id'],
             userId: row['user_id'],
             facilityName: _displayFacility(
               (first['facilities'] as Map)['name'].toString(),

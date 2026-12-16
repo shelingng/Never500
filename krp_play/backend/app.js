@@ -186,7 +186,59 @@ app.post('/api/create-payment', async (req, res) => {
             return res.status(409).json({ error: 'Booking has no payable amount' });
         }
 
-        const claim = await acquireBillClaim(supabase, booking.id);
+        const { data: reserved, error: reserveError } = await supabase.rpc('claim_billplz_payment', {
+            p_user_id: user.id,
+            p_booking_id: booking.id,
+        });
+        if (reserveError) {
+            console.error('❌ [SUPABASE ERROR]:', reserveError.message);
+            return res.status(500).json({ error: 'Could not reserve the payment' });
+        }
+        if (reserved?.action === 'other_gateway') {
+            return res.status(409).json({ error: 'This booking already has another payment.' });
+        }
+        if (reserved?.action === 'hold_expired') {
+            return res.status(409).json({ error: 'Payment window has expired. Please check out again.' });
+        }
+        if (reserved?.action === 'in_progress' || reserved?.action === 'blocked') {
+            return res.status(409).json({ error: 'A payment is already being created for this booking.' });
+        }
+        if (reserved?.action === 'not_found') {
+            return res.status(404).json({ error: 'Booking not found' });
+        }
+
+        // Reuse an unpaid bill for this booking instead of creating duplicates.
+        if (reserved?.action === 'reuse' && reserved.billplz_id) {
+            try {
+                const { data: bill } = await axios.get(`${BILLPLZ_API_BASE_URL}/bills/${reserved.billplz_id}`, {
+                    auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
+                    timeout: 15000,
+                });
+                if (bill.state === 'due' && Number(bill.amount) === amountCents) {
+                    try {
+                        await finishBillClaim(supabase, booking.id, bill);
+                    } catch (claimError) {
+                        console.warn('Bill claim was not updated:', claimError.message);
+                    }
+                    return res.status(200).json({ paymentUrl: bill.url, billId: bill.id });
+                }
+            } catch (lookupError) {
+                console.warn(`⚠️ Could not reuse bill ${reserved.billplz_id}:`, lookupError.response?.data || lookupError.message);
+                throw lookupError;
+            }
+            throw new Error('Existing bill needs payment status verification');
+        }
+        if (reserved?.action !== 'create' || !reserved.payment_id) {
+            return res.status(409).json({ error: 'This booking already has another payment.' });
+        }
+
+        let claim;
+        try {
+            claim = await acquireBillClaim(supabase, booking.id);
+        } catch (claimError) {
+            await supabase.rpc('abandon_billplz_payment', { p_payment_id: reserved.payment_id });
+            throw claimError;
+        }
         if (!claim.acquired) {
             if (claim.state === 'ready' && claim.payment_url && claim.billplz_id) {
                 return res.status(200).json({ paymentUrl: claim.payment_url, billId: claim.billplz_id });
@@ -194,34 +246,6 @@ app.post('/api/create-payment', async (req, res) => {
             return res.status(409).json({ error: 'Payment creation is pending verification. Check payment status before retrying.' });
         }
         claimedBookingId = booking.id;
-
-        // Reuse an unpaid bill for this booking instead of creating duplicates.
-        const { data: existing, error: existingError } = await supabase
-            .from('payments')
-            .select('billplz_id')
-            .eq('booking_id', booking.id)
-            .eq('status', 'pending')
-            .not('billplz_id', 'is', null)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-        if (existingError) throw existingError;
-        if (existing?.billplz_id) {
-            try {
-                const { data: bill } = await axios.get(`${BILLPLZ_API_BASE_URL}/bills/${existing.billplz_id}`, {
-                    auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
-                    timeout: 15000,
-                });
-                if (bill.state === 'due' && Number(bill.amount) === amountCents) {
-                    await finishBillClaim(supabase, booking.id, bill);
-                    return res.status(200).json({ paymentUrl: bill.url, billId: bill.id });
-                }
-            } catch (lookupError) {
-                throw lookupError;
-            }
-        }
-
-        if (existing?.billplz_id) throw new Error('Existing bill needs payment status verification');
 
         const { data: profile } = await supabase
             .from('profiles')
@@ -240,25 +264,25 @@ app.post('/api/create-payment', async (req, res) => {
         params.append('reference_1_label', 'Booking ID');
         params.append('reference_1', String(booking.id));
 
-        const response = await axios.post(`${BILLPLZ_API_BASE_URL}/bills`, params, {
-            auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
-                    timeout: 15000,
-        });
+        let response;
+        try {
+            response = await axios.post(`${BILLPLZ_API_BASE_URL}/bills`, params, {
+                auth: { username: process.env.BILLPLZ_SECRET_KEY, password: '' },
+                timeout: 15000,
+            });
+        } catch (createError) {
+            await supabase.rpc('abandon_billplz_payment', { p_payment_id: reserved.payment_id });
+            throw createError;
+        }
 
         const { id: billplzId, url: paymentUrl } = response.data;
 
-        const { error: insertError } = await supabase.from('payments').insert([{
-            booking_id: booking.id,
-            billplz_id: billplzId,
-            amount: booking.total_amount,
-            // Must match payments_payment_method_allowed_check (e.g. fpx, touch_n_go_ewallet).
-            payment_method: 'fpx',
-            payment_gateway: 'billplz',
-            status: 'pending',
-        }]);
-
-        if (insertError) {
-            console.error('❌ [SUPABASE ERROR]:', insertError.message);
+        const { data: linked, error: linkError } = await supabase.rpc('link_billplz_bill', {
+            p_payment_id: reserved.payment_id,
+            p_billplz_id: billplzId,
+        });
+        if (linkError || linked !== 'linked') {
+            console.error('❌ [SUPABASE ERROR]:', linkError?.message || linked);
             throw new Error('Could not record payment; needs reconciliation');
         }
 

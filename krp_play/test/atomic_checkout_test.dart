@@ -38,27 +38,24 @@ void main() {
         .setMockMethodCallHandler(preferences, null);
   });
 
-  checkoutTestWidgets('Pay confirms a clearly labelled demo booking', (
+  checkoutTestWidgets('Pay opens a labelled HitPay sandbox checkout', (
     tester,
   ) async {
     final fake = CheckoutFake();
     await openPayment(tester, fake);
     await tapText(tester, 'Pay Now');
     expect(fake.keys, hasLength(1));
-    expect(find.text('Booking confirmed!'), findsOneWidget);
-    expect(
-      find.text('Demo payment only. No money was charged.'),
-      findsOneWidget,
-    );
-    expect(find.text('Demo'), findsOneWidget);
+    expect(find.text('SANDBOX / TEST PAYMENT'), findsWidgets);
+    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Booking confirmed!'), findsNothing);
+    expect(find.text('Demo payment only. No money was charged.'), findsNothing);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
   });
 
   checkoutTestWidgets('View my bookings opens Booking Records, not Home', (
     tester,
   ) async {
-    final fake = CheckoutFake();
+    final fake = CheckoutFake()..confirmImmediately = true;
     await openPayment(tester, fake);
     await tapText(tester, 'Pay Now');
 
@@ -69,7 +66,6 @@ void main() {
 
     expect(find.byType(BookingRecordsScreen), findsOneWidget);
     expect(find.byType(FacilitiesScreen), findsNothing);
-    await tester.pumpWidget(const SizedBox());
   });
 
   checkoutTestWidgets(
@@ -103,11 +99,8 @@ void main() {
     await tapText(tester, 'Pay Now');
     expect(fake.keys, hasLength(2));
     expect(fake.keys[0], fake.keys[1]);
-    expect(
-      find.text('Booking confirmed!'),
-      findsOneWidget,
-    );
-    await tester.pumpWidget(const SizedBox());
+    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Booking confirmed!'), findsNothing);
   });
 
   checkoutTestWidgets(
@@ -130,10 +123,7 @@ void main() {
       expect(find.text('Booked'), findsOneWidget);
       expect(find.text('In Cart'), findsNothing);
       expect(find.text('View order'), findsNothing);
-      expect(
-        find.text('Booking confirmed!'),
-        findsNothing,
-      );
+      expect(find.text('Booking confirmed!'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -151,17 +141,13 @@ void main() {
       expect(fake.submitted, hasLength(2));
       expect(find.text('Selected slot is no longer available'), findsOneWidget);
       expect(find.textContaining('Badminton Court 01'), findsWidgets);
-      expect(
-        find.text('Booking confirmed!'),
-        findsNothing,
-      );
+      expect(find.text('Booking confirmed!'), findsNothing);
       await tapText(tester, 'Choose another slot');
       await tapText(tester, 'View order');
       expect(find.text('Badminton'), findsNothing);
       expect(find.text('Dart'), findsOneWidget);
       expect(find.text('Pay RM3.00'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
     },
   );
 

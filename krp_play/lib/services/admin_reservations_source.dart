@@ -40,6 +40,20 @@ class SupabaseAdminReservationsSource implements AdminReservationsSource {
 
   @override
   Future<List<Map<String, dynamic>>> loadAll() async {
+    try {
+      return await _load(includeHitPay: true);
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('hitpay')) rethrow;
+      return await _load(includeHitPay: false);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _load({
+    required bool includeHitPay,
+  }) async {
+    final payments = includeHitPay
+        ? 'payments(status, payment_method, payment_gateway, transaction_reference, billplz_id, hitpay_payment_request_id, hitpay_payment_method, paid_at, amount)'
+        : 'payments(status, payment_method, payment_gateway, transaction_reference, billplz_id, paid_at, amount)';
     final owner = _client.auth.currentUser?.id;
     if (owner == null || await _client.rpc('is_admin') != true) {
       throw const AdminAccessDenied();
@@ -55,7 +69,7 @@ class SupabaseAdminReservationsSource implements AdminReservationsSource {
           .select(
             '*, profiles!booking_user_id_fkey(full_name, matric_number, phone_number, student_category), '
             'booking_items(price, status, time_slots(slot_date, start_time, end_time, facilities(name))), '
-            'payments(status, payment_method, payment_gateway, transaction_reference, billplz_id, paid_at, amount)',
+            '$payments',
           );
       if (cutoff != null) {
         query = query.lte('created_at', cutoff!);
