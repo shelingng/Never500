@@ -12,4 +12,8 @@ Thumbs.db
 # Build artifacts
 build/
 .dart_tool/
+# Local Supabase files
+supabase/.temp/
 
+# Local database backup
+backup_before_hitpay_schema.sql
