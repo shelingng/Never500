@@ -5,6 +5,7 @@ import '../../models/booking_order.dart'
 import '../../services/admin_reports_source.dart';
 import '../../services/admin_reservations_source.dart' show AdminAccessDenied;
 import '../../widgets/report_status.dart';
+import '../../widgets/pull_to_refresh.dart';
 
 class AdminReportsTab extends StatefulWidget {
   final AdminReportsSource? source;
@@ -112,7 +113,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
   Future<void> _fetchReports() async {
     final loadId = ++_loadId; // an older, slower load must not win
     setState(() {
-      _isLoading = true;
+      _isLoading = _reports.isEmpty; // keep the list while refreshing
       _error = null;
     });
     try {
@@ -616,7 +617,10 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
   Widget build(BuildContext context) {
     final visibleReports = _filteredReports;
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: _fetchReports,
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -636,11 +640,6 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                     ),
                   ],
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, color: _green),
-                onPressed: _fetchReports,
-                tooltip: 'Refresh reports',
               ),
             ],
           ),
@@ -874,6 +873,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
             ),
         ],
       ),
+    ),
     );
   }
 }

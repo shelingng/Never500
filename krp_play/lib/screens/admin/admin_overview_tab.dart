@@ -4,8 +4,10 @@ import 'user_reports.dart';
 import 'reservations.dart';
 import 'package:flutter/material.dart';
 import '../../models/booking_order.dart' show shortBookingReference;
+import '../../models/refund_policy.dart';
 import '../../models/student_category.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/pull_to_refresh.dart';
 
 class AdminOverviewTab extends StatefulWidget {
   final VoidCallback? onViewAllBookings;
@@ -255,7 +257,10 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
 
     final currentStats = _dashboardStats[_selectedView]!;
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: _fetchOverviewData,
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,11 +290,6 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     ),
                   ),
                 ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, color: Color(0xFF173F32)),
-                onPressed: _fetchOverviewData,
-                tooltip: 'Refresh dashboard',
               ),
             ],
           ),
@@ -545,6 +545,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -817,7 +818,9 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(
-                              (r['refund_reference'] ?? 'Refund').toString(),
+                              shortRefundReference(
+                                (r['refund_reference'] ?? 'Refund').toString(),
+                              ),
                             ),
                             subtitle: Text((r['reason'] ?? '').toString()),
                             trailing: Text(

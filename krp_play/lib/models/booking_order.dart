@@ -3,6 +3,8 @@
 // without a database. Times follow docs/architecture.md section 4.4: sessions
 // are Kuala Lumpur wall-clock, instants are shown in KL time (UTC+8).
 
+import 'refund_policy.dart';
+
 /// The four history tabs. A booking is in exactly one of them.
 enum OrderGroup { upcoming, pending, past, cancelled }
 
@@ -159,6 +161,7 @@ class BookingOrder {
   final bool isDemo;
   final List<OrderSession> sessions; // sorted by start time
   final List<OrderPayment> payments;
+  final List<OrderRefund> refunds;
 
   const BookingOrder({
     required this.id,
@@ -170,6 +173,7 @@ class BookingOrder {
     this.isDemo = false,
     required this.sessions,
     required this.payments,
+    this.refunds = const [],
   });
 
   /// Builds an order from a `bookings` row with nested `booking_items`
@@ -238,6 +242,10 @@ class BookingOrder {
       isDemo: row['is_demo'] == true,
       sessions: sessions,
       payments: payments,
+      refunds: [
+        for (final raw in (row['refunds'] as List? ?? const []))
+          OrderRefund.fromRow(Map<String, dynamic>.from(raw as Map)),
+      ],
     );
   }
 

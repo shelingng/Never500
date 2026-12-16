@@ -255,7 +255,11 @@ void main() {
         home: Scaffold(body: AdminBookingsTab(source: source)),
       ),
     );
-    await tester.tap(find.byTooltip('Refresh database'));
+    unawaited(
+      tester
+          .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+          .show(),
+    );
     await tester.pumpAndSettle();
     expect(find.text('KRP-1'), findsOneWidget);
     old.complete([reservation(0)]);

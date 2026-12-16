@@ -267,14 +267,15 @@ Only `pending_payment` and `confirmed` count as holding the session (unique inde
 ```mermaid
 stateDiagram-v2
   [*] --> awaiting_action: admin closure / late payment
-  awaiting_action --> processing: admin starts transfer
+  awaiting_action --> processing: older records only, no longer used in the app
   awaiting_action --> refunded: admin, with manual_remark
   processing --> refunded: admin, with manual_remark
   awaiting_action --> failed: admin, with failure_reason
   processing --> failed: admin, with failure_reason
+  failed --> refunded: admin, with manual_remark
 ```
 Every change writes a `refund_events` row (`previous_status`, `new_status`, `performed_by`).
-Completing a refund sets the booking to `refunded`. Refunds are paid back manually (`refund_method = manual`, `refund_channel = bank_transfer`).
+Completing a refund sets the booking to `refunded` only when no session in it is still on and no other refund for it is waiting. Refunds are paid back by hand; how they were paid is saved in `manual_remark` (e.g. `Cash`) and the proof photo in `proof_path` (private bucket `refund-proofs`). See [refund-policy.md](refund-policy.md).
 
 ### 5.5 Report (`reports.status`)
 `submitted → (under_review) → resolved | rejected` (admin; the review step is optional). Students create reports; only admins change status, through `review_report`. Closing a report needs a response, and `resolved` / `rejected` are final.
@@ -306,6 +307,7 @@ run by hand in **Supabase → SQL Editor**, in this order:
 | 2 | `database/confirm_payment.sql` | Yes (`create or replace`, `if not exists`) |
 | 3 | `database/student_category.sql` | Yes |
 | 4 | `database/report_review.sql` | Yes |
+| 5 | `database/refund_proof.sql` | Yes |
 
 Rules for new changes:
 1. Write the change as a new file in `database/`, named after what it does, with the Jira key in a comment.

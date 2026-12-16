@@ -55,7 +55,7 @@ Kept apart so they are not mistaken for agreed scope.
 | ID | What conflicts | Who decides | Status |
 |---|---|---|---|
 | Q01 | Rule 1 in the app says **2 consecutive hours per day**. `reserve_cart` limits each cart item to 2 sessions but allows up to 12 items, and has no daily limit, so one student can book more | KRP | Open |
-| Q02 | README says students can cancel "according to booking policies"; the app says students cannot cancel. SCRUM-47 allows cancelling an **unpaid** booking only | KRP, SCRUM-32 | Open |
+| Q02 | Cancellation and refund rules are written in [refund-policy.md](refund-policy.md), and the README and app now match it | KRP, SCRUM-32 | Closed: policy approved |
 | Q03 | The 10-minute hold, starting at Pay Now, is implemented, but SCRUM-15 says it needs KRP/team agreement | KRP + team | Open |
 | Q04 | README says eligible UTM students are verified. Sign-up only checks that the email contains `@`, not a UTM address | KRP + team | Open |
 | Q05 | README lists the gym as a supported facility, but the booking screen offers only badminton, ping pong, snooker and darts | KRP | Open |

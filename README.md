@@ -139,7 +139,7 @@ The proposed application will provide a centralized platform to improve the spor
 - Complete online payments.
 - Receive automated booking confirmations.
 - View booking history and reservation status.
-- Manage cancellations according to booking policies.
+- Cancel a booking before paying, and follow refunds for sessions closed by KRP.
 
 ### For KRP Administrators
 
@@ -147,7 +147,7 @@ The proposed application will provide a centralized platform to improve the spor
 - Manage sports facilities and availability.
 - Monitor reservations in real time.
 - View booking and payment records.
-- Manage cancellations and refund requests.
+- Close sessions and record the refunds paid back by hand.
 - Receive notifications for successful reservations.
 - Generate booking summaries and reports.
 
@@ -169,7 +169,7 @@ The proposed application will provide a centralized platform to improve the spor
 | Online Payment | Complete payments through an integrated payment gateway |
 | Booking Confirmation | Automatically confirm successful reservations |
 | Booking History | View previous and upcoming bookings |
-| Cancellation | Submit cancellation requests according to booking policies |
+| Cancellation | Cancel a booking before payment. Paid bookings cannot be cancelled by students ([policy](docs/refund-policy.md)) |
 | User Profile | Manage personal account information |
 
 ### Administrator Module
@@ -182,7 +182,7 @@ The proposed application will provide a centralized platform to improve the spor
 | Availability Management | Manage available dates and time slots |
 | Booking Management | Monitor and manage reservations |
 | Payment Management | View and verify payment transactions |
-| Cancellation Management | Handle cancellation and refund requests |
+| Cancellation Management | Close sessions and record manual refunds ([policy](docs/refund-policy.md)) |
 | Notification Management | Receive booking-related updates |
 | Reports | Review booking and payment summaries |
 
