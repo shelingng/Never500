@@ -333,7 +333,10 @@ class BookingService {
     try {
       final refundRows = await _supabase
           .from('refunds')
-          .select('booking_id, amount, status, bookings!inner(user_id)')
+          .select(
+            'booking_id, amount, status, reason, created_at, completed_at, '
+            'bookings!inner(user_id)',
+          )
           .eq('bookings.user_id', user.id);
       for (final r in refundRows) {
         refunds.putIfAbsent(r['booking_id'].toString(), () => []).add(r);

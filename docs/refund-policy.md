@@ -19,7 +19,7 @@
 | 7 | How is it paid? | **By hand** (Touch 'n Go, cash or bank transfer). The app and the payment gateway never send refunds |
 | 8 | How long? | Within 7 days after the refund record is created |
 | 9 | What must be recorded? | How it was paid and a **photo**: a screenshot of the Touch 'n Go or bank transfer, or a photo of the student receiving the cash. A note is optional. The app saves the admin and the time |
-| 10 | Bank details? | Not stored in the app. KRP contacts the student when they are needed, and hides the account number in the screenshot |
+| 10 | Bank details? | Not stored in the app. The student contacts KRP after the closure. KRP asks for the account or meets the student in person, and hides the account number in the screenshot |
 | 11 | Who sees the photo? | Only KRP administrators and the student who was refunded. The student must agree before a cash photo is taken |
 
 ## Setup
@@ -27,13 +27,14 @@ Run `database/refund_proof.sql` in **Supabase → SQL Editor** before using **Re
 
 ## Steps for the admin
 1. Close the session in Manage Slots. A refund record is created for each paid session.
-2. Open Refund Management and give the money back by hand.
-3. Click **Record refund**, choose how it was paid, and attach the photo.
-4. If it could not be paid, click **Could not refund** and write why. The refund can still be recorded later.
+2. The student contacts KRP. Ask for their account or meet them in person.
+3. Open Refund Management and give the money back by hand.
+4. Click **Record refund**, choose how it was paid, and attach the photo.
+5. If it could not be paid, click **Payment failed, try again later** and write why. The refund can still be recorded later.
 
 ## What the student sees
 - The same rules in the facility policy, booking confirmation and Refund status tab.
-- The refund on the booking card, and its details under **My Bookings > Refund status**.
+- On the booking card: why the session was closed, how much is paid back and by when. More details are under **My Bookings > Refund status**.
 
 ## Known limits
 - The admin card shows the due date, but the app does not send reminders about the 7 days.
