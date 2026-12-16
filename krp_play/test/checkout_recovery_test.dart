@@ -146,7 +146,7 @@ void main() {
     await tapText(tester, 'Resume payment');
     expect(fake.resumedIds, ['existing-order']);
     expect(fake.keys, isEmpty);
-    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Proceed to Payment'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

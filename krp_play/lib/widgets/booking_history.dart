@@ -6,6 +6,7 @@ import '../models/refund_policy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/booking_service.dart';
+import '../services/payment_return_store.dart';
 import 'summary_tile.dart';
 
 // SCRUM-48: the student's saved booking history, loaded from Supabase so it is
@@ -26,7 +27,8 @@ class BookingHistoryView extends StatefulWidget {
   /// Overridable for tests; real use is the current time.
   final DateTime Function()? clock;
 
-  /// Opens the checkout page. Overridable for tests; real use opens a new tab.
+  /// Opens the checkout page. Overridable for tests.
+  /// Web replaces this tab so HitPay can return here. Mobile uses the browser.
   final Future<bool> Function(Uri url)? openUrl;
 
   const BookingHistoryView({super.key, this.service, this.clock, this.openUrl});
@@ -50,7 +52,7 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
               (u) => launchUrl(
                 u,
                 mode: LaunchMode.externalApplication,
-                webOnlyWindowName: '_blank',
+                webOnlyWindowName: BookingService.sandboxCheckoutWindowName(),
               ))
           .call(url);
 
@@ -68,13 +70,17 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
           'HitPay did not return a sandbox checkout page.',
         );
       }
+      await PaymentReturnStore.instance.remember(order.id);
       final opened = await _open(Uri.parse(url));
+      if (!opened) await PaymentReturnStore.instance.clear();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             opened
-                ? 'Payment page opened. After paying, tap "I\'ve paid, check status".'
-                : 'Could not open the payment page. Allow pop-ups and try again.',
+                ? (BookingService.opensCheckoutInCurrentTab
+                      ? 'Payment page opened in this tab. After you pay, HitPay returns you to KRP PLAY.'
+                      : 'Payment page opened. After paying, return to KRP PLAY and check the status.')
+                : 'Could not open the payment page. Try again.',
           ),
         ),
       );

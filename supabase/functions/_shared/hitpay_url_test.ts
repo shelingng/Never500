@@ -2,6 +2,7 @@ import { assertEquals } from "jsr:@std/assert";
 import {
   classifyHitPayRequest,
   isSandboxCheckoutUrl,
+  paymentRedirectUrl,
 } from "./hitpay.ts";
 
 const requestId = "a37930a9-5765-43da-b9fd-49796e91a323";
@@ -113,4 +114,61 @@ Deno.test("a mismatched reference or deceptive host stays in review", () => {
   });
   assertEquals(deceptive.ok, false);
   if (!deceptive.ok) assertEquals(deceptive.reason, "checkout_host");
+});
+
+const bookingId = "19186a5f-47ce-46c7-8cfe-88b3d2f1a80f";
+
+Deno.test("payment redirect uses the app result path and ignores HitPay status", () => {
+  const local = paymentRedirectUrl({
+    bookingId,
+    returnOrigin: "http://localhost:5400",
+    configured: "https://krp.example.com/old",
+  });
+  assertEquals(
+    local,
+    `http://localhost:5400/payment-result?bookingId=${bookingId}`,
+  );
+
+  const hosted = paymentRedirectUrl({
+    bookingId,
+    returnOrigin: "https://krp.example.com",
+    configured: "https://krp.example.com/anything",
+  });
+  assertEquals(
+    hosted,
+    `https://krp.example.com/payment-result?bookingId=${bookingId}`,
+  );
+
+  assertEquals(
+    paymentRedirectUrl({
+      bookingId,
+      returnOrigin: "https://evil.example",
+      configured: "https://krp.example.com",
+    }),
+    `https://krp.example.com/payment-result?bookingId=${bookingId}`,
+  );
+  assertEquals(
+    paymentRedirectUrl({
+      bookingId,
+      returnOrigin: "http://krp.example.com",
+      configured: "https://krp.example.com",
+    }),
+    `https://krp.example.com/payment-result?bookingId=${bookingId}`,
+  );
+  assertEquals(
+    paymentRedirectUrl({
+      bookingId,
+      returnOrigin: "https://user:pass@krp.example.com",
+      configured: "https://krp.example.com",
+    }),
+    `https://krp.example.com/payment-result?bookingId=${bookingId}`,
+  );
+  assertEquals(
+    paymentRedirectUrl({
+      bookingId: "not-a-booking",
+      returnOrigin: "https://krp.example.com",
+      configured: "https://krp.example.com",
+    }),
+    null,
+  );
 });

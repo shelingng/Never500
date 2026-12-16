@@ -12,7 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/checkout_recovery.dart';
 import '../models/session_selection.dart';
 import '../services/booking_service.dart';
+import '../services/payment_return_store.dart';
 import 'booking_records_screen.dart';
+import 'payment_result_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef BookingList = List<Booking>;
@@ -110,8 +112,31 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   }
 
   void _onAppResumed() {
-    if (_pendingBookingId != null && !reservationCreated) {
-      _checkPaymentStatus(quiet: true);
+    final bookingId = _pendingBookingId;
+    if (bookingId == null || reservationCreated || !_hitPayOpened) return;
+    _hitPayOpened = false;
+    _openPaymentResult(bookingId);
+  }
+
+  Future<void> _openPaymentResult(String bookingId) async {
+    if (_resultOpen || !mounted) return;
+    _resultOpen = true;
+    final confirmed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PaymentResultScreen(
+          bookingId: bookingId,
+          email: widget.email,
+          bookingService: _bookingService,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _resultOpen = false;
+    if (confirmed == true) {
+      setState(() {
+        reservationCreated = true;
+        _paymentUrl = null;
+      });
     }
   }
 
@@ -217,6 +242,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   DateTime? _paymentDeadline;
   String? _paymentUrl;
   bool _checkingPayment = false;
+  bool _hitPayOpened = false;
+  bool _resultOpen = false;
   bool _recoveringCheckout = false;
   String? _recoveredExpiredOrderId;
   late final Set<String> _restoredExpiredOrderIds =
@@ -1643,7 +1670,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             ),
           ),
           child: Text(
-            _cancellingPayment ? 'Cancelling...' : 'Cancel payment',
+            _cancellingPayment ? 'Cancelling...' : 'Cancel Booking',
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
         ),
@@ -2088,7 +2115,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           _buildSandboxBanner(),
           const SizedBox(height: 8),
           const Text(
-            'Slots reserved - complete your sandbox payment',
+            'Your booking is temporarily reserved. Please complete your payment to confirm your booking.',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
@@ -2102,6 +2129,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 ? 'Complete payment before your reservation expires, then return here to check its status.'
                 : 'Original payment deadline: ${_deadlineLabel(_paymentDeadline!)}. Resuming does not extend your hold.',
           ),
+          const SizedBox(height: 8),
+          const Text(
+            'You will be redirected to HitPay to complete your payment. After payment, you will return to KRP PLAY.',
+          ),
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
@@ -2111,8 +2142,13 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 backgroundColor: primaryGreen,
                 foregroundColor: Colors.white,
               ),
-              icon: const Icon(Icons.open_in_new, size: 18),
-              label: const Text('Open HitPay sandbox checkout'),
+              icon: Icon(
+                BookingService.opensCheckoutInCurrentTab
+                    ? Icons.arrow_forward
+                    : Icons.open_in_new,
+                size: 18,
+              ),
+              label: const Text('Proceed to Payment'),
               onPressed: _openPaymentPage,
             ),
           ),
@@ -2125,7 +2161,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                   ? null
                   : _checkPaymentStatus,
               child: Text(
-                _checkingPayment ? 'Checking...' : "I've paid - check status",
+                _checkingPayment ? 'Checking...' : "I've Paid – Check Payment Status",
               ),
             ),
           ),
@@ -2141,16 +2177,24 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       _showMessage('The checkout link is not a HitPay sandbox page.');
       return;
     }
+    final bookingId = _pendingBookingId;
+    if (bookingId != null) {
+      await PaymentReturnStore.instance.remember(bookingId);
+    }
     final opened = await launchUrl(
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
-      webOnlyWindowName: '_blank',
+      webOnlyWindowName: BookingService.sandboxCheckoutWindowName(),
     );
-    if (!opened && mounted) {
-      _showMessage(
-        'Could not open the payment page. Allow pop-ups and try again.',
-      );
+    if (!opened) {
+      await PaymentReturnStore.instance.clear();
     }
+    if (!mounted) return;
+    if (!opened) {
+      _showMessage('Could not open the payment page. Try again.');
+      return;
+    }
+    _hitPayOpened = true;
   }
 
   Future<void> _recoverCheckout() async {

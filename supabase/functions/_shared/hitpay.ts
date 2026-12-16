@@ -150,6 +150,62 @@ export function currencyIsMyr(value: unknown): boolean {
   return typeof value === "string" && value.trim().toUpperCase() === "MYR";
 }
 
+const bookingIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function configuredHttpsOrigin(configured: string | undefined): string | null {
+  const raw = configured?.trim() ?? "";
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function returnOrigin(value: unknown, expectedHost: string | null): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.search || url.hash) return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  if (path !== "" && path !== "/") return null;
+  const host = url.hostname.toLowerCase();
+  const local = host === "localhost" || host === "127.0.0.1";
+  if (url.protocol === "http:") {
+    if (!local) return null;
+  } else if (url.protocol !== "https:") {
+    return null;
+  }
+  if (!local && host !== expectedHost) return null;
+  return url.origin;
+}
+
+/// Where HitPay may send the browser. The booking id is added here so the
+/// result screen knows which row to ask the server about. HitPay's status
+/// query is not accepted as proof.
+export function paymentRedirectUrl(input: {
+  bookingId: string;
+  returnOrigin: unknown;
+  configured: string | undefined;
+}): string | null {
+  if (!bookingIdPattern.test(input.bookingId)) return null;
+  const configuredOrigin = configuredHttpsOrigin(input.configured);
+  const expectedHost = configuredOrigin ? new URL(configuredOrigin).hostname.toLowerCase() : null;
+  const clientOrigin = returnOrigin(input.returnOrigin, expectedHost);
+  const origin = clientOrigin ?? configuredOrigin;
+  if (!origin) return null;
+  const url = new URL("/payment-result", origin);
+  url.searchParams.set("bookingId", input.bookingId);
+  return url.toString();
+}
+
 export function expiresAfter(deadlineIso: string): string | null {
   const deadline = new Date(deadlineIso).getTime();
   if (!Number.isFinite(deadline)) return null;
