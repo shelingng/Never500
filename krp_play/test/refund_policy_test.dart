@@ -13,6 +13,7 @@ import 'package:krp_play/services/refund_proof.dart';
 import 'package:krp_play/widgets/booking_history.dart';
 import 'package:krp_play/widgets/pull_to_refresh.dart';
 import 'package:krp_play/widgets/refund_card.dart';
+import 'package:krp_play/widgets/student_refund_list.dart';
 
 class HistoryFake extends BookingService {
   HistoryFake(this.order);
@@ -89,7 +90,7 @@ void main() {
     expect(find.text('Record refund'), findsNothing);
 
     await show(card('awaiting_action', admin: false));
-    expect(find.text('Waiting for KRP'), findsOneWidget);
+    expect(find.text('Contact KRP'), findsOneWidget);
     expect(find.text('Record refund'), findsNothing);
   });
 
@@ -181,7 +182,12 @@ void main() {
       ],
       'payments': const [],
       'refunds': [
-        {'amount': 9, 'status': 'awaiting_action'},
+        {
+          'amount': 9,
+          'status': 'awaiting_action',
+          'reason': 'Facility closed by KRP Management: Maintenance',
+          'created_at': '2098-12-01T20:00:00Z',
+        },
       ],
     });
     await tester.pumpWidget(
@@ -194,7 +200,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Refund RM9.00: waiting for KRP'), findsOneWidget);
+    expect(find.text('You will get RM9.00 back'), findsOneWidget);
+    expect(find.text('KRP closed this session: Maintenance.'), findsOneWidget);
+    // 4 AM on 2 Dec in Malaysia, plus 7 days.
+    expect(find.textContaining('by 9 Dec 2098'), findsOneWidget);
+    expect(find.textContaining('Please contact KRP now.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -252,5 +262,101 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(loads, 1);
+  });
+
+  testWidgets('a failed payback tells the student the money is still owed', (
+    tester,
+  ) async {
+    String date(DateTime d) => '${d.day}/${d.month}';
+    final now = DateTime.utc(2026, 12, 16);
+    const failed = OrderRefund(amount: 6, status: 'failed');
+    expect(failed.title, 'Refund RM6.00: not paid yet');
+    expect(
+      failed.nextStep(now, date),
+      'Please contact KRP to get your money back.',
+    );
+    final late = OrderRefund(
+      amount: 6,
+      status: 'awaiting_action',
+      createdAt: DateTime.utc(2026, 12, 1),
+    );
+    expect(
+      late.nextStep(now, date),
+      'This was due by 8/12. Please contact KRP.',
+    );
+    final paid = OrderRefund(amount: 6, status: 'refunded', completedAt: now);
+    expect(paid.title, 'RM6.00 paid back');
+    expect(paid.nextStep(now, date), contains('on 16/12'));
+    Future<void> show(String? student) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RefundCard(
+              reference: 'RF-1',
+              amount: 6,
+              status: student == null ? 'failed' : 'awaiting_action',
+              facility: 'Badminton Court 1',
+              session: '9:00 PM',
+              student: student,
+              onRecord: student == null ? null : () {},
+              onFailed: student == null ? null : () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(null);
+    expect(find.text('Not paid yet, contact KRP'), findsOneWidget);
+    await show('Ali');
+    expect(find.text('Payment failed, try again later'), findsOneWidget);
+  });
+
+  testWidgets('the refund page separates unpaid and refunded', (tester) async {
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> show(List<String> statuses) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: StudentRefundList(
+              key: ValueKey(statuses.join()),
+              refunds: [
+                for (final s in statuses)
+                  RefundCard(
+                    reference: 'RF-$s',
+                    amount: 6,
+                    status: s,
+                    facility: 'Court $s',
+                    session: '9:00 PM',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    Finder card(String s) => find.textContaining('Court $s');
+
+    await show(['refunded', 'awaiting_action', 'failed']);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(card('awaiting_action'), findsOneWidget);
+    expect(card('failed'), findsOneWidget);
+    double top(String s) => tester.getTopLeft(card(s)).dy;
+    expect(top('awaiting_action'), lessThan(top('refunded')));
+    expect(top('failed'), lessThan(top('refunded')));
+
+    await tester.tap(find.text('Refunded').first);
+    await tester.pumpAndSettle();
+    expect(card('refunded'), findsOneWidget);
+    expect(card('failed'), findsNothing);
+
+    await show(['refunded']);
+    expect(card('refunded'), findsOneWidget);
+    await tester.tap(find.text('Not refunded'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No refunds waiting'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

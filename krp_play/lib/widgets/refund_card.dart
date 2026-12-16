@@ -106,11 +106,15 @@ class RefundCard extends StatelessWidget {
     final (color, icon, label) = refunded
         ? (const Color(0xFF1D5B96), Icons.check_circle, 'Refunded')
         : failed
-        ? (const Color(0xFFB13D35), Icons.error, 'Could not refund')
+        ? (
+            const Color(0xFFB13D35),
+            Icons.error,
+            admin ? 'Could not refund' : 'Not paid yet, contact KRP',
+          )
         : (
             const Color(0xFF946000),
             Icons.schedule,
-            admin ? 'To refund' : 'Waiting for KRP',
+            admin ? 'To refund' : 'Contact KRP',
           );
     final note = refunded ? remark : (failed ? failureReason : '');
 
@@ -226,7 +230,7 @@ class RefundCard extends StatelessWidget {
                       style: TextButton.styleFrom(
                         foregroundColor: const Color(0xFFB13D35),
                       ),
-                      child: const Text('Could not refund'),
+                      child: const Text('Payment failed, try again later'),
                     ),
                 ],
               ],

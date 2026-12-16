@@ -199,8 +199,8 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
               );
             }
 
-            return Column(
-              children: rows.map((raw) {
+            return StudentRefundList(
+              refunds: rows.map((raw) {
                 final r = Map<String, dynamic>.from(raw as Map);
                 final bid = (r['booking_id'] ?? '').toString().trim();
                 final linkedBooking = bookingsById[bid];

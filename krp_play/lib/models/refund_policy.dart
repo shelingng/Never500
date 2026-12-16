@@ -5,7 +5,8 @@
 const String studentRefundPolicy =
     'You can cancel a booking before you pay. Paid bookings cannot be '
     'cancelled or refunded by students. If KRP closes a session you paid for, '
-    'KRP refunds that session by hand.';
+    'contact KRP to get your money back by bank transfer, '
+    "Touch 'n Go or cash.";
 
 /// How KRP gave the money back. Refunds are never sent by the payment gateway.
 /// Each method comes with the photo the admin should attach.
@@ -22,9 +23,7 @@ const Duration refundDays = Duration(days: 7);
 
 /// `RF-SESSION-fbbacf77-...` becomes `RF-FBBACF77`; others stay as they are.
 String shortRefundReference(String reference) {
-  final match = RegExp(
-    r'^RF-SESSION-([0-9a-fA-F]{8})-',
-  ).firstMatch(reference);
+  final match = RegExp(r'^RF-SESSION-([0-9a-fA-F]{8})-').firstMatch(reference);
   return match == null ? reference : 'RF-${match.group(1)!.toUpperCase()}';
 }
 
@@ -58,21 +57,59 @@ bool isBookingFullyRefunded({
 class OrderRefund {
   final num amount;
   final String status; // awaiting_action | processing | refunded | failed
+  final String reason;
+  final DateTime? createdAt;
+  final DateTime? completedAt;
 
-  const OrderRefund({required this.amount, required this.status});
+  const OrderRefund({
+    required this.amount,
+    required this.status,
+    this.reason = '',
+    this.createdAt,
+    this.completedAt,
+  });
 
   factory OrderRefund.fromRow(Map<String, dynamic> row) => OrderRefund(
     amount: num.tryParse(row['amount']?.toString() ?? '') ?? 0,
     status: (row['status'] ?? '').toString().trim().toLowerCase(),
+    reason: (row['reason'] ?? '').toString().trim(),
+    createdAt: DateTime.tryParse('${row['created_at']}'),
+    completedAt: DateTime.tryParse('${row['completed_at']}'),
   );
 
-  String get label {
-    final money = 'RM${amount.toStringAsFixed(2)}';
-    return switch (status) {
-      'refunded' => 'Refund $money: paid back',
-      'processing' => 'Refund $money: processing',
-      'failed' => 'Refund $money: not completed, contact KRP',
-      _ => 'Refund $money: waiting for KRP',
-    };
+  String get _money => 'RM${amount.toStringAsFixed(2)}';
+
+  bool get isRefunded => status == 'refunded';
+  bool get isFailed => status == 'failed';
+
+  /// Why the student gets money back, e.g. `KRP closed this session: Maintenance.`
+  String get why {
+    const closed = 'Facility closed by KRP Management: ';
+    if (reason.startsWith(closed)) {
+      return 'KRP closed this session: ${reason.substring(closed.length)}.';
+    }
+    return reason;
+  }
+
+  String get title => isRefunded
+      ? '$_money paid back'
+      : isFailed
+      ? 'Refund $_money: not paid yet'
+      : 'You will get $_money back';
+
+  /// What happens next. [formatDate] turns an instant into a readable date.
+  String nextStep(DateTime now, String Function(DateTime) formatDate) {
+    if (isRefunded) {
+      final on = completedAt == null ? '' : ' on ${formatDate(completedAt!)}';
+      return 'KRP paid you back$on. See the Refund status tab for details.';
+    }
+    if (isFailed) return 'Please contact KRP to get your money back.';
+    final due = createdAt?.add(refundDays);
+    if (due != null && due.isBefore(now)) {
+      return 'This was due by ${formatDate(due)}. Please contact KRP.';
+    }
+    final by = due == null ? '' : ' You should be paid by ${formatDate(due)}.';
+    return 'Please contact KRP now. KRP will ask for your account details '
+        'or meet you in person to pay you back.$by';
   }
 }

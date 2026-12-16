@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../services/closure_service.dart';
+import 'closure_dialog.dart';
 import 'reservations.dart';
 
 enum _SlotStatus { open, reserved, closed }
@@ -577,93 +579,65 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
       return;
     }
 
-    String reason = _reasons.first;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Confirm Closure'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Closing ${targets.length} session(s) for $_facility.'),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: reason,
-                decoration: const InputDecoration(
-                  labelText: 'Closure reason',
-                  border: OutlineInputBorder(),
-                ),
-                items: _reasons
-                    .map(
-                      (item) =>
-                          DropdownMenuItem(value: item, child: Text(item)),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) reason = value;
-                },
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Only the selected sessions are cancelled. Refund requests use each affected session price; other sessions remain booked.',
-                style: TextStyle(color: Colors.red, fontSize: 12),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Close Sessions'),
-            ),
-          ],
-        );
-      },
-    );
-
-    if (!mounted || confirmed != true) return;
-    setState(() => _isLoading = true);
-
     try {
-      final result = await _setSessionClosure(targets, true, reason);
-      final count = (result['refunds_created'] as num?)?.toInt() ?? 0;
-      _message(
-        'Closed ${targets.length} selected session(s). $count refund request(s) created. Other sessions are kept.',
+      final closure = ClosureService(
+        facilityId: await _facilityId(),
+        date: _dbDate(targets.first.start),
+        startTimes: [for (final s in targets) _dbTime(s.start)],
       );
-      if (mounted && count > 0) widget.onNavigateToRefunds?.call();
+      if (!mounted) return;
+      // SCRUM-51: the admin sees the affected bookings before anything closes.
+      final refunds = await showDialog<int>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => ClosureDialog(
+          title: '$_facility · ${_dateLabel(targets.first.start)}',
+          sessions: targets.length,
+          reasons: _reasons,
+          loadPreview: closure.preview,
+          onClose: closure.close,
+        ),
+      );
+      if (!mounted || refunds == null) return;
+      setState(_selected.clear);
+      _message(
+        refunds == 0
+            ? 'Closed ${targets.length} session(s). No refunds needed.'
+            : 'Closed ${targets.length} session(s). $refunds refund(s) to pay back.',
+      );
+      if (refunds > 0) widget.onNavigateToRefunds?.call();
     } catch (e) {
       await _showErrorDialog('Session closure failed', e);
     }
     await _fetchLiveSlots();
   }
 
+  Future<String> _facilityId() async {
+    final rows = await supabase.from('facilities').select('id,name');
+    final matches = rows
+        .where((r) => _sameFacility(r['name'].toString(), _facility))
+        .toList();
+    if (matches.length != 1) {
+      throw StateError('Facility could not be uniquely identified.');
+    }
+    return matches.single['id'].toString();
+  }
+
+  String _dbDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  String _dbTime(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:00:00';
+
   Future<Map<String, dynamic>> _setSessionClosure(
     List<_Slot> slots,
     bool closed,
     String reason,
   ) async {
-    final rows = await supabase.from('facilities').select('id,name');
-    final matches = rows
-        .where((r) => _sameFacility(r['name'].toString(), _facility))
-        .toList();
-    if (matches.length != 1)
-      throw StateError('Facility could not be uniquely identified.');
-    final date = slots.first.start;
     final result = await supabase.rpc(
       'admin_set_session_closure',
       params: {
-        'p_facility_id': matches.single['id'],
-        'p_date':
-            '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
-        'p_start_times': slots
-            .map((s) => '${s.start.hour.toString().padLeft(2, '0')}:00:00')
-            .toList(),
+        'p_facility_id': await _facilityId(),
+        'p_date': _dbDate(slots.first.start),
+        'p_start_times': [for (final s in slots) _dbTime(s.start)],
         'p_closed': closed,
         'p_reason': reason,
       },

@@ -35,7 +35,7 @@ Until S5 and S6 are added, nothing here should be read as confirmed by KRP or th
 | R13 | Student sees booking history | S1 | SCRUM-48 | Done | `booking_history_test.dart` |
 | R14 | Admin sees reservations and payments | S1 | SCRUM-20, 42 | Done | `admin_reservations_test.dart` |
 | R15 | Admin sees dashboard totals | S1 | SCRUM-49 | In Progress | - |
-| R16 | Admin closes and reopens sessions | S1 | SCRUM-51, 52, 53 | To Do | `database/admin_session_closure.sql` exists in `krp_play` |
+| R16 | Admin closes and reopens sessions | S1 | SCRUM-51, 52, 53 | To Do | `database/tests/closure_preview.test.mjs`, `closure_dialog_test.dart` |
 | R17 | Refunds after a management closure | S1, S2 | SCRUM-31, 32, 54, 55 | Done, To Do, In Progress, In Progress | - |
 | R18 | Students report problems with photos; admin responds | S1 | SCRUM-30, 22, 56, 57, 58 | Done, then To Do | - |
 | R19 | Notify admins and students of booking events | S1 | SCRUM-19, 59 | In Progress, To Do | - |

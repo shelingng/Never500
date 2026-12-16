@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node checkout.test.mjs",
     "test:reports": "node --test report_review.test.mjs",
-    "test:refunds": "node --test refund_proof.test.mjs"
+    "test:refunds": "node --test refund_proof.test.mjs",
+    "test:closure": "node --test closure_preview.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",

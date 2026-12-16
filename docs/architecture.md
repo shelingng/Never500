@@ -175,6 +175,8 @@ Key constraints that the rules below depend on:
 | `demo_pay_cart(...)` | App (demo mode only) | `authenticated` | Reserve + confirm with `is_demo = true` and payment `simulated_success`. **Not in the repo** (see §9) |
 | `confirm_billplz_payment(bill, cents, paid_at, ref)` | Backend | `service_role` | Locks, checks amount, records payment, confirms / late-confirms / opens refund in one transaction |
 | `expire_unpaid_bookings()` | Backend job | `service_role` | Expires holds past `payment_deadline` and releases their items |
+| `preview_session_closure(facility, date, start_times)` | Admin app | `authenticated`, admins only | Reads the bookings and refund total that closing would affect. Changes nothing |
+| `close_previewed_sessions(facility, date, start_times, reason, seen_item_ids)` | Admin app | `authenticated`, admins only | Closes only if the affected bookings are still those the admin saw, then records who, when and why in `session_closures` |
 | `review_report(report_id, new_status, response, seen_reviewed_at)` | Admin app | `authenticated`, admins only | Saves status, response, reviewer and time for a student report (see [admin-report-review.md](admin-report-review.md)) |
 
 ### 3.3 Direct table access from the app
@@ -308,6 +310,7 @@ run by hand in **Supabase → SQL Editor**, in this order:
 | 3 | `database/student_category.sql` | Yes |
 | 4 | `database/report_review.sql` | Yes |
 | 5 | `database/refund_proof.sql` | Yes |
+| 6 | `database/closure_preview.sql` (needs `krp_play/database/admin_session_closure.sql`) | Yes |
 
 Rules for new changes:
 1. Write the change as a new file in `database/`, named after what it does, with the Jira key in a comment.
