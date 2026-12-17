@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cancelPendingBooking } = require('../cancel_booking');
+const { cancelPendingBooking, cancelBlockReason } = require('../cancel_booking');
 
 // Small in-memory stand-in for the Supabase query builder.
 function fakeSupabase(db, { before = {}, failOnce = {} } = {}) {
@@ -77,4 +77,13 @@ test("another student's booking is never changed", async () => {
   const db = makeDb();
   await assert.rejects(cancelPendingBooking(fakeSupabase(db), 'b1', 'u2'));
   assert.deepEqual(db, makeDb());
+});
+
+test('only an unpaid booking may be cancelled', () => {
+  for (const outcome of [null, 'pending', 'failed', 'expired', 'canceled']) {
+    assert.equal(cancelBlockReason({ bookingStatus: 'pending_payment', outcome }), null);
+  }
+  assert.match(cancelBlockReason({ bookingStatus: 'confirmed', outcome: 'confirmed' }), /already paid/);
+  assert.match(cancelBlockReason({ bookingStatus: 'expired', outcome: 'refund_required' }), /refund/);
+  assert.match(cancelBlockReason({ bookingStatus: 'pending_payment', outcome: 'amount_mismatch' }), /contact KRP/);
 });

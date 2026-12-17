@@ -2,12 +2,12 @@
 
 This is the agreed reference for how the system is split, what each table holds,
 which states a record can be in, and who is allowed to move it between states.
-It documents the system **as built on `main`** (after SCRUM-80). Section 9 lists the places
+It documents the system **as built on `main`** (after the move from Billplz to HitPay). Section 9 lists the places
 where the current code does not yet follow these rules; they are open items, not hidden ones.
 
 Related documents:
 - [atomic-checkout.md](atomic-checkout.md): cart reservation in detail (SCRUM-15)
-- [krp_play/backend/README.md](../krp_play/backend/README.md): running the payment backend; SCRUM-77/79/80 evidence
+- [krp_play/backend/README.md](../krp_play/backend/README.md): HitPay setup and running the booking backend
 
 ---
 
@@ -16,19 +16,23 @@ Related documents:
 ```mermaid
 flowchart LR
   A[Flutter app<br/>student + admin UI] -- "Supabase Auth, RLS-limited reads,<br/>reserve_cart / slot_availability RPC" --> D[(Supabase<br/>PostgreSQL)]
-  A -- "HTTPS + user JWT<br/>create-payment, payment-status" --> B[Payment backend<br/>Node/Express app.js]
+  A -- "user JWT<br/>create-hitpay-payment, hitpay-payment-status" --> E[Supabase Edge Functions]
+  A -- "HTTPS + user JWT<br/>cancel-payment" --> B[Booking backend<br/>Node/Express app.js]
+  E -- "service_role key<br/>HitPay RPCs" --> D
   B -- "service_role key<br/>confirm/expire RPCs" --> D
-  B -- "secret key<br/>create / read / delete bills" --> P[Billplz sandbox]
-  P -- "signed callback<br/>(via ngrok tunnel)" --> B
+  E -- "API key<br/>create / read checkouts" --> P[HitPay sandbox]
+  B -- "API key<br/>read / close checkouts" --> P
+  P -- "signed webhook" --> E
   P -. "browser redirect<br/>(display only)" .-> A
 ```
 
 | Part | Is responsible for | Must never |
 |---|---|---|
-| **Flutter app** (`krp_play/lib`) | UI, sign-in, showing availability, building the cart, calling `reserve_cart`, opening the Billplz page, showing status | Hold secret keys; set prices, categories, roles or payment success; treat the Billplz redirect as proof of payment |
-| **Payment backend** (`krp_play/backend/app.js`) | Creating Billplz bills from the **stored** booking amount; verifying callbacks; confirming payments; the 2-minute reconcile job (expiry, missed callbacks, late payments) | Accept an amount from the app; expose the `service_role` key |
+| **Flutter app** (`krp_play/lib`) | UI, sign-in, showing availability, building the cart, calling `reserve_cart`, opening the HitPay page, showing status | Hold secret keys; set prices, categories, roles or payment success; treat the HitPay redirect as proof of payment |
+| **Edge Functions** (`supabase/functions`) | Creating HitPay checkouts from the **stored** booking amount; verifying webhooks; confirming payments | Accept an amount from the app; expose the `service_role` or HitPay key |
+| **Booking backend** (`krp_play/backend/app.js`) | Cancelling unpaid bookings; confirmation emails; the 2-minute job (expired holds, lost webhooks) | Expose the `service_role` or HitPay key |
 | **Database** (Supabase, `database/*.sql`) | Source of truth; RLS; price calculation; atomic state changes in `security definer` functions; slot uniqueness | Let `anon`/students write bookings, items or payments directly |
-| **Billplz** | Taking the money; signed callback with the result | — |
+| **HitPay** | Taking the money; signed webhook with the result | — |
 
 **Trust rule:** anything about **money, price, category, role or payment success** is decided by the
 database or the backend, never by the app.
@@ -98,7 +102,8 @@ erDiagram
   payments {
     uuid id PK
     uuid booking_id FK
-    text billplz_id "unique"
+    text hitpay_payment_request_id "unique"
+    text billplz_id "old payments only"
     numeric amount "RM"
     text status
     text payment_method
@@ -148,22 +153,29 @@ Other tables: `operating_schedules` (opening hours per day, used by `reserve_car
 Key constraints that the rules below depend on:
 - **One active claim per session:** unique index on `booking_items(time_slot_id)` where status is
   `pending_payment` or `confirmed` (`database/atomic_checkout.sql`). This is what makes double booking impossible.
-- **One payment row per bill:** unique index on `payments(billplz_id)` (`database/confirm_payment.sql`).
+- **One payment row per HitPay request, and one open HitPay payment per booking:** unique indexes on `payments` (`database/hitpay_payment.sql`).
 - **One order per checkout attempt:** unique `(user_id, checkout_request_id)` (`database/atomic_checkout.sql`).
 
 ---
 
 ## 3. API contract
 
-### 3.1 Payment backend (`krp_play/backend/app.js`)
+### 3.1 Edge Functions and booking backend
+
+Edge Functions (`supabase/functions`):
+
+| Function | Caller | Auth | Input | Output |
+|---|---|---|---|---|
+| `create-hitpay-payment` | App | User JWT | `{ bookingId, returnOrigin? }` | `200 { paymentUrl, paymentRequestId, bookingStatus, … }` · `401` not signed in · `404` not your booking · `409` not payable |
+| `hitpay-payment-status` | App, booking backend | User JWT | `{ bookingId }` | `{ bookingStatus, paymentDeadline, lastAttempt, outcome }` |
+| `hitpay-webhook` | HitPay | `Hitpay-Signature` (HMAC-SHA256) | HitPay JSON | `200` · `401` bad signature · `500` could not be processed |
+
+Booking backend (`krp_play/backend/app.js`):
 
 | Method & path | Caller | Auth | Input | Output |
 |---|---|---|---|---|
-| `POST /api/create-payment` | App | `Authorization: Bearer <user JWT>` | `{ bookingId }` only | `200 { paymentUrl, billId }` · `401` not signed in · `404` not your booking · `409` not pending / expired |
-| `GET /api/payment-status/:bookingId` | App | User JWT | — | `{ bookingStatus, paymentDeadline, lastAttempt: completed\|failed\|pending\|null }` |
-| `POST /api/webhook` | Billplz | X Signature (HMAC-SHA256) | Billplz form fields | `200 OK` · `403` bad signature · `500` → Billplz retries |
+| `POST /api/cancel-payment/:bookingId` | App | User JWT, owner only | — | `200 { cancelled, status }` · `409` already paid · `502` HitPay could not be checked |
 | `POST /api/resend-confirmation/:bookingId` | App/admin | User JWT, owner only | — | `{ result: sent\|already_sent\|not_confirmed }` (needs SMTP, SCRUM-18) |
-| `GET /payment/complete` | Browser after Billplz | none | Billplz query | HTML page, **display only** |
 | `GET /health` | Anyone | none | — | `{ ok: true }` |
 
 ### 3.2 Database functions (RPC)
@@ -173,7 +185,7 @@ Key constraints that the rules below depend on:
 | `reserve_cart(request_id, items, expected_total)` | App | `authenticated` | Validates sessions, derives price from category, creates `pending_payment` booking + items atomically; idempotent per `request_id` |
 | `slot_availability(date)` | App | `authenticated` | Per-session status (`available`, `reserved`, `booked`, `closed`, `past`) with no other customer's data |
 | `demo_pay_cart(...)` | App (demo mode only) | `authenticated` | Reserve + confirm with `is_demo = true` and payment `simulated_success`. **Not in the repo** (see §9) |
-| `confirm_billplz_payment(bill, cents, paid_at, ref)` | Backend | `service_role` | Locks, checks amount, records payment, confirms / late-confirms / opens refund in one transaction |
+| `confirm_hitpay_payment(request, amount, currency, reference, paid_at, ref, method)` | Edge Functions, backend job | `service_role` | Locks, checks amount, records payment, confirms / late-confirms / opens refund in one transaction |
 | `expire_unpaid_bookings()` | Backend job | `service_role` | Expires holds past `payment_deadline` and releases their items |
 | `preview_session_closure(facility, date, start_times)` | Admin app | `authenticated`, admins only | Reads the bookings and refund total that closing would affect. Changes nothing |
 | `close_previewed_sessions(facility, date, start_times, reason, seen_item_ids)` | Admin app | `authenticated`, admins only | Closes only if the affected bookings are still those the admin saw, then records who, when and why in `session_closures` |
@@ -195,8 +207,8 @@ directly through admin RLS policies (see §9). They read `reports`, but change t
 |---|---|
 | User | `profiles.id` = Supabase `auth.users.id`. Created once at registration, self-only, role forced to `student` |
 | Role | `student` or `admin`. Never settable from the app |
-| Booking | `id` (uuid) internally; `booking_reference` = `KRP-<uuid>` shown to users and sent to Billplz |
-| Payment | `billplz_id` links to the Billplz bill (unique); `transaction_reference` = Billplz transaction id. `TEST-…` = test tool, `DEMO-…` = demo mode |
+| Booking | `id` (uuid) internally; `booking_reference` = `KRP-<uuid>` shown to users and sent to HitPay |
+| Payment | `hitpay_payment_request_id` links to the HitPay request (unique); `transaction_reference` = HitPay payment id. `DEMO-…` = demo mode. `billplz_id` and `TEST-…` appear only on old Billplz payments |
 | Refund | `refund_reference` = `RF-<6 chars>` (admin closure) or `RF-LATE-<8 chars>` (late payment) |
 
 ### 4.2 Category and price
@@ -207,8 +219,8 @@ directly through admin RLS policies (see §9). They read `reports`, but change t
 
 ### 4.3 Money
 - Stored as `numeric` **ringgit** (e.g. `6.00`) in `facilities`, `booking_items.price`, `bookings.total_amount`, `payments.amount`, `refunds.amount`.
-- Converted to integer **cents** only at the Billplz boundary: `round(amount * 100)`. Billplz amounts (`amount`, `paid_amount`) are cents.
-- A paid callback must match `round(payments.amount * 100)` exactly, or it is rejected as `amount_mismatch`.
+- HitPay uses ringgit. Amounts are compared as integer **cents**: `round(amount * 100)`.
+- A paid webhook must match `round(payments.amount * 100)` exactly, or it is rejected as `amount_mismatch`.
 
 ### 4.4 Time (Asia/Kuala_Lumpur display rules)
 - **Instants** (`created_at`, `paid_at`, `payment_deadline`, `updated_at`, …) are `timestamptz`, stored in UTC.
@@ -241,8 +253,8 @@ stateDiagram-v2
 
 | State | Meaning | Slots held? | Entered by |
 |---|---|---|---|
-| `pending_payment` | Reserved, 10-minute hold, waiting for Billplz | Yes | `reserve_cart` |
-| `confirmed` | Paid (or demo) | Yes | `confirm_billplz_payment`, `demo_pay_cart` |
+| `pending_payment` | Reserved, 10-minute hold, waiting for HitPay | Yes | `reserve_cart` |
+| `confirmed` | Paid (or demo) | Yes | `confirm_hitpay_payment`, `demo_pay_cart` |
 | `expired` | Hold ended without payment | No | `expire_unpaid_bookings`, `reserve_cart` |
 | `closed` (stored today as `Closed (<reason>)`) | Admin closed the session; refund needed | No | Admin (`manage_slots.dart`) |
 | `refunded` (stored today as `Refunded`) | Money returned | No | Admin (`refunds.dart`, `manage_slots.dart`) |
@@ -257,12 +269,15 @@ Only `pending_payment` and `confirmed` count as holding the session (unique inde
 
 | State | Meaning | Entered by |
 |---|---|---|
-| `pending` | Billplz bill created, not paid. Stays `pending` if the bill is later deleted | Backend `create-payment` |
-| `paid` | Verified by signed callback or by reading the bill from Billplz. **Final** | `confirm_billplz_payment` |
+| `creating` / `unknown` | HitPay checkout being created, or not yet known to exist | `claim_hitpay_checkout`, `mark_hitpay_checkout_unknown` |
+| `pending` | HitPay checkout open, not paid | `link_hitpay_request` |
+| `review` | HitPay's answer does not match the booking; needs a person | `mark_hitpay_review`, `confirm_hitpay_payment` |
+| `failed` / `abandoned` / `cancelled` | Not paid | `record_hitpay_failure`, `abandon_hitpay_checkout`, booking backend |
+| `paid` | Read from HitPay itself. **Final** | `confirm_hitpay_payment` |
 | `simulated_success` | Demo mode only, no money | `demo_pay_cart` |
 
-`pending → paid` is the only transition. A paid payment is never undone, even if its booking cannot be honoured; a refund is opened instead.
-`payment_method`: `fpx`, `touch_n_go_ewallet`. `payment_gateway`: `billplz`, `prototype_demo`.
+A paid payment is never undone, even if its booking cannot be honoured; a refund is opened instead.
+`payment_method`: `awaiting_method` until HitPay reports it, then e.g. `card`. `payment_gateway`: `hitpay`, `prototype_demo` (old payments: `billplz`).
 
 ### 5.4 Refund (`refunds.status`)
 
@@ -290,10 +305,10 @@ Completing a refund sets the booking to `refunded` only when no session in it is
 | Rule | Where it is enforced | Evidence |
 |---|---|---|
 | App cannot set the price | `reserve_cart` derives price from category + `facilities` | `database/tests/checkout.test.mjs` (price tampering) |
-| App cannot set the amount paid | `create-payment` reads `bookings.total_amount`; only `bookingId` is accepted | SCRUM-77 (backend README) |
+| App cannot set the amount paid | `claim_hitpay_checkout` reads `bookings.total_amount`; the app never sends an amount | SCRUM-77 (backend README) |
 | App cannot mark anything paid | No student write grants on `bookings`/`booking_items`/`payments` | `database/atomic_checkout.sql` grants |
-| Only Billplz can confirm | X Signature + collection + amount checks, then `confirm_billplz_payment` | SCRUM-79 tests (`scripts/fake-callback.js`) |
-| Redirect is not proof | `/payment/complete` only displays a message | `app.js` |
+| Only HitPay can confirm | Signature, then the request is read again from HitPay, then `confirm_hitpay_payment` checks amount, currency and reference | `database/tests/hitpay_payment.test.mjs` |
+| Redirect is not proof | The result page asks `hitpay-payment-status` | `payment_result_test.dart` |
 | Late payment cannot take someone else's session | Unique active-slot index; refund opened instead | SCRUM-80 |
 
 ---
@@ -306,11 +321,12 @@ run by hand in **Supabase → SQL Editor**, in this order:
 | Order | File | Re-runnable? |
 |---|---|---|
 | 1 | `database/atomic_checkout.sql` | **No**: one-time; aborts on legacy data (see atomic-checkout.md) |
-| 2 | `database/confirm_payment.sql` | Yes (`create or replace`, `if not exists`) |
-| 3 | `database/student_category.sql` | Yes |
-| 4 | `database/report_review.sql` | Yes |
-| 5 | `database/refund_proof.sql` | Yes |
-| 6 | `database/closure_preview.sql` (needs `krp_play/database/admin_session_closure.sql`) | Yes |
+| 2 | `database/hitpay_payment.sql` | **No**: run once, as one transaction |
+| 3 | `database/confirm_payment.sql` | Yes |
+| 4 | `database/student_category.sql` | Yes |
+| 5 | `database/report_review.sql` | Yes |
+| 6 | `database/refund_proof.sql` | Yes |
+| 7 | `database/closure_preview.sql` (needs `krp_play/database/admin_session_closure.sql`) | Yes |
 
 Rules for new changes:
 1. Write the change as a new file in `database/`, named after what it does, with the Jira key in a comment.
@@ -324,7 +340,7 @@ Rules for new changes:
 | Level | Approach |
 |---|---|
 | Database | `database/tests/checkout.test.mjs` + `fixture.sql` build a minimal schema in an **empty, disposable** PostgreSQL database and test checkout with two connections. It refuses to run on a non-empty database. Never point it at the hosted project. |
-| Backend | Manual, against the Billplz **sandbox** only: real sandbox payments plus `krp_play/backend/scripts/fake-callback.js` for signed fake callbacks (bad signature, wrong amount, repeats, late). Rows made this way have `transaction_reference` starting with `TEST-`. |
+| Backend | `npm test` in `krp_play/backend` (no network), plus manual payments in the HitPay **sandbox** with test cards. |
 | App | `flutter test` widget tests with a fake `BookingService` (`test/support/checkout_fake.dart`); no network. |
 | Demo data | Demo-mode bookings have `is_demo = true` and payments `simulated_success` / `DEMO-…`. Exclude them from real reports. |
 | Accounts | Use dedicated test student accounts (one `krp`, one `non_krp`) and one admin. Never use real student data in tests. |
@@ -341,8 +357,6 @@ These are known gaps, recorded so the team can agree how to fix them. None is fi
 | 2 | Admin screens write `bookings`, `refunds`, `refund_events` directly from Flutter | Move these changes into backend endpoints or `security definer` functions, as `atomic-checkout.md` intends |
 | 3 | `demo_pay_cart`, `refunds`, `refund_events`, `bookings.confirmation_email_sent_at` and the table definitions of `reports` and `report_attachments` exist only in Supabase, not in `database/` | Export their SQL into `database/` files |
 | 4 | Flutter shows instants with `toLocal()`, i.e. in the **device's** time zone | Convert to UTC+8 explicitly in one shared formatter |
-| 5 | `payments.payment_method` is always `fpx` for Billplz | Read the real method from Billplz transactions |
 | 6 | `bookings.facility_name`, `booking_date`, `start_time` duplicate data that lives in `booking_items → time_slots` (used by admin closures) | Use items/slots only, then drop the columns |
-| 7 | Deleted Billplz bills stay `pending` in `payments` | Add a `cancelled` payment status |
 | 8 | 5 widget tests in `atomic_checkout_test.dart` fail since `FacilitiesScreen` uses `Supabase.instance` directly (SCRUM-43) | Inject the Supabase client so tests can fake it |
 | 9 | `facility_blocks` is unused while admins close slots via `time_slots` | Choose one mechanism |

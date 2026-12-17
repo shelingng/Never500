@@ -9,7 +9,7 @@
       "program": "krp_play/lib/main.dart"
     },
     {
-      "name": "KRP PLAY - Chrome + Billplz",
+      "name": "KRP PLAY - Chrome + HitPay",
       "request": "launch",
       "type": "dart",
       "cwd": "krp_play",

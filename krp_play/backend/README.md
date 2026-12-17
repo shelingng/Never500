@@ -1,159 +1,118 @@
-# Payment backend (Billplz sandbox)
+# Booking backend and HitPay sandbox
 
-Small Express server that creates Billplz bills, receives the Billplz
-payment callback and confirms bookings in Supabase. It holds the secret keys,
-so the Flutter app never sees them.
+Payments use the **HitPay sandbox** (no real money). The work is split in two:
+
+| Where | Does |
+|---|---|
+| Supabase Edge Functions (`supabase/functions`) | Open the HitPay checkout, receive the signed webhook, check the payment status |
+| This Node server (`krp_play/backend`) | Cancel unpaid bookings, release expired holds, recover payments whose webhook was lost, send confirmation emails |
+
+The Node server does not need a public URL or ngrok when the app runs on the same computer.
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/create-payment` | Creates a Billplz bill for a `pending_payment` booking (needs the user's Supabase token) |
-| `POST /api/webhook` | Billplz callback; checks the X Signature, then marks the payment `paid` and the booking `confirmed` |
-| `GET /api/payment-status/:bookingId` | Lets the app check the booking and the last payment attempt |
-| `GET /payment/complete` | Page the user's browser lands on after paying |
+| `POST /api/cancel-payment/:bookingId` | Cancels the signed-in student's unpaid booking |
+| `POST /api/resend-confirmation/:bookingId` | Sends a confirmation email that failed earlier |
 | `GET /health` | Returns `{"ok":true}` to show the server is up |
 
-## 1. Billplz sandbox account
+## 1. HitPay sandbox account
 
-1. Sign up at https://www.billplz-sandbox.com (separate from live Billplz, fake money).
-2. **Settings → Keys & Integration**: copy the **API Secret Key** and the
-   **X Signature Key** (switch X Signature on if it is off).
-3. **Billing → Collections → Create Collection**: copy the **Collection ID**.
+The team shares **one** HitPay sandbox account, because the keys are stored once in Supabase.
+Check with the team before changing them.
 
-## 2. Stable public URL with ngrok
+1. Sign up at https://dashboard.sandbox.hit-pay.com/register (separate from live HitPay).
+   Choose **Singapore** as the country; dummy business details are accepted.
+2. **Settings > API Keys**: copy the API key.
+3. **Developers > Webhook Endpoints > New Webhook**:
+   - URL: `https://<project-ref>.supabase.co/functions/v1/hitpay-webhook`
+   - Events: `payment_request.completed` and `payment_request.failed`
+   - Copy the salt of **this webhook**, not the API key's salt.
 
-Billplz has to reach the callback from the internet, so `localhost` is not enough.
+## 2. Supabase
 
-1. Sign up at https://dashboard.ngrok.com and run once:
-   ```powershell
-   ngrok config add-authtoken <your-authtoken>
-   ```
-2. In the ngrok dashboard, open **Domains** and claim your free static domain
-   (for example `something.ngrok-free.dev`). It stays the same every time, so
-   `.env` does not need changing after a restart.
+1. Run `database/hitpay_payment.sql` once, then `database/confirm_payment.sql`, in the SQL Editor.
+2. **Edge Functions > Secrets**:
 
-## 3. Create `.env`
+| Secret | Value |
+|---|---|
+| `HITPAY_BASE_URL` | `https://api.sandbox.hit-pay.com` (no `/v1`) |
+| `HITPAY_API_KEY` | The API key |
+| `HITPAY_SALT` | The webhook's salt |
+| `HITPAY_REDIRECT_URL` | Optional: the `https://` address of the deployed app |
 
-**Copy** (do not rename) the example file, so `.env.example` stays in git:
+3. Deploy the functions when their code changes: `npx supabase functions deploy`
+
+## 3. Run the Node server
 
 ```powershell
 cd krp_play/backend
-copy .env.example .env
-```
-
-Fill in the values. The two URLs use your ngrok domain:
-
-```
-BILLPLZ_CALLBACK_URL=https://<your-ngrok-domain>/api/webhook
-BILLPLZ_REDIRECT_URL=https://<your-ngrok-domain>/payment/complete
-```
-
-`.env` is ignored by git. Never commit it: it contains the Billplz secret key
-and the Supabase `service_role` key, which bypasses Row Level Security.
-
-## 4. Run it
-
-Terminal 1 (backend):
-```powershell
-cd krp_play/backend
+copy .env.example .env     # first time only, then fill in the values
 npm install
 npm start
 ```
-Expect `🚀 Payment backend listening on port 3000`. If it says
-`Missing environment variables`, a value in `.env` is empty.
 
-Terminal 2 (tunnel):
-```powershell
-ngrok http --url=<your-ngrok-domain> 3000
-```
+`.env` is ignored by git. Never commit it.
 
-Check: open `https://<your-ngrok-domain>/health` and click through ngrok's
-warning page. You should see `{"ok":true}`.
+In another terminal:
 
-Terminal 3 (app):
 ```powershell
 cd krp_play
 .\run_web.ps1
 ```
-This points the app at `http://localhost:3000`. On a real phone, pass the
-ngrok URL instead: `.\run_web.ps1 https://<your-ngrok-domain>`.
 
-## 5. Test a sandbox payment
+## 4. Test a sandbox payment
 
-1. Check out a booking in the app; the Billplz sandbox page opens.
-2. Pick any bank and choose **success** (or **failure** to test the unpaid path).
-3. On success: the backend logs `✅ Booking ... CONFIRMED`, the `payments` row is
-   `paid` and the `bookings` row is `confirmed`.
+1. Book a session and tap **Pay**.
+2. Pay by card: `4242 4242 4242 4242`, any future expiry date, any CVC.
+   To test a declined payment use `4000 0000 0000 0002`.
+3. The booking becomes **Confirmed**.
+
+FPX and Touch 'n Go cannot be tested in the HitPay sandbox.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `Payment creation failed` / 401 from Billplz | Wrong secret key, or a live key used with the sandbox URL |
-| `Rejected webhook with invalid X Signature` | Wrong X Signature key, or X Signature is off in Billplz |
-| Paid but booking stays `pending_payment` | ngrok not running, or wrong `BILLPLZ_CALLBACK_URL`; restart `npm start` after editing `.env` |
-| `ERR_NGROK_...` when starting ngrok | The `--url` domain is not the one claimed on your ngrok account |
+| `HitPay sandbox could not start the checkout` | Wrong `HITPAY_API_KEY` secret, or a live key |
+| Paid but the booking stays unpaid | Wrong `HITPAY_SALT`, or the webhook URL or events are wrong. See **Edge Functions > hitpay-webhook > Logs** |
+| `Could not reach the payment server` when cancelling | `npm start` is not running |
+| `HitPay GET returned 401` or `404` in the Node log | `.env` has a key from another HitPay account |
 
-## Payment request security (SCRUM-77)
+## How payments are checked (SCRUM-77, 79)
 
-`POST /api/create-payment` in `app.js`:
-
-| Check | Code | Tested result |
-|---|---|---|
-| Must be signed in | app.js line 84 | No token → 401 |
-| Only the booking owner can pay | app.js line 93 | Other user's booking → 404 |
-| Hold must not be expired | app.js line 104 | Expired booking → 409 |
-| Amount calculated by server | app.js line 108, from `bookings.total_amount` set by `reserve_cart` (database/atomic_checkout.sql) | Sent `"amount": 1` → ignored, Billplz showed the real price |
-| Payment method and gateway reference saved | app.js lines 161-164 | payments row has billplz_id, payment_method = fpx, payment_gateway = billplz |
-
-### Limitations
-- `payment_method` is always saved as `fpx`; the method the user actually picks on Billplz is not recorded.
-- Tests are manual; there are no automated backend tests yet.
-- CORS allows any website, and there is no rate limiting.
-
-## Payment callback verification (SCRUM-79)
-
-`POST /api/webhook` in `app.js` + `confirm_billplz_payment` in `database/confirm_payment.sql`:
-
-| Check | How | Test |
-|---|---|---|
-| Callback is really from Billplz | X Signature (HMAC-SHA256) | Tampered signature → 403 |
-| Bill belongs to us | `collection_id` must match ours | Other collection → ignored |
-| One bill = one payment | Unique index on `payments.billplz_id` | — |
-| Amount matches | Paid cents vs `payments.amount` | Wrong amount → not confirmed |
-| Only success counts | `paid=true` and `state=paid` | Failed callback → no change |
-| Atomic save | Payment, booking and items updated in one DB transaction | — |
-| Repeated / out-of-order | Row lock + `already_paid`; failed after paid is ignored | Repeat → no change |
-
-Test tool: `node scripts/fake-callback.js <billplz_id> <cents> [paid|failed] [badsig|othercollection]`
-
-### Limitations
-- Late payments after a hold has ended are recorded and logged for refund, but refunds are manual (SCRUM-80).
-- Tests are manual; there are no automated backend tests yet.
+| Check | How |
+|---|---|
+| Only the signed-in owner can pay | `create-hitpay-payment` checks the user and the booking |
+| The server sets the amount | Read from `bookings.total_amount`; the app sends only the booking ID |
+| The webhook is really from HitPay | `Hitpay-Signature` (HMAC-SHA256) |
+| The payment matches the booking | Amount, currency and reference are checked in `confirm_hitpay_payment` |
+| Saved all or nothing | Payment, booking and sessions change in one database transaction |
+| Repeated result | `already_paid`, nothing changes |
 
 ## Pending, expired and late payments (SCRUM-80)
 
-A background job in `app.js` (`reconcilePayments`) runs at start-up and every 2 minutes.
-Database logic is in `database/confirm_payment.sql` (run it in the Supabase SQL Editor).
+`reconcilePayments` in `app.js` runs at start-up and every 2 minutes.
 
 | Outcome | What happens |
 |---|---|
-| Unpaid after 10 minutes | `expire_unpaid_bookings()` releases the hold; the Billplz bill is deleted so it cannot be paid late |
-| Paid but callback lost | The job asks Billplz for the bill; if paid, it confirms using Billplz's transaction as evidence |
-| Paid late, sessions still free | Sessions are re-claimed and the booking is confirmed (`confirmed_late`) |
-| Paid late, session taken / closed / started | The other user's booking is untouched; the payment stays `paid`; a refund `RF-LATE-…` is opened (`awaiting_action`) for the admin Refunds page |
-| Repeated result | `already_paid`, nothing changes |
-
-The unique index on active `booking_items` guarantees a late payment can never take a session another user holds.
+| Unpaid after 10 minutes | The hold is released and the HitPay checkout is closed |
+| Paid but the webhook was lost | HitPay is asked directly and the booking is confirmed |
+| Paid late, sessions still free | The booking is confirmed (`confirmed_late`) |
+| Paid late, session taken, closed or started | A refund `RF-LATE-…` is opened for the admin Refunds page |
 
 ## Cancelling an unpaid booking
 
-`POST /api/cancel-payment/:bookingId` uses `cancel_booking.js`. It releases the sessions only if this request
-actually changed the booking from `pending_payment` to `cancelled`. If a payment is confirmed at the same moment,
-the booking and its sessions stay confirmed and the student is told so. Repeating a cancel finishes a release that
-failed part-way. Tests: `npm test` (no network or keys needed).
+The server asks HitPay first. If the student already paid, the booking is kept and they are told so.
+If a payment is confirmed at the same moment, the booking and its sessions also stay confirmed.
+
+Tests: `npm test` (no network or keys needed).
 
 ### Limitations
-- Refunds are opened automatically but paid back manually by an admin (no Billplz refund API).
-- The job only checks bills from the last 2 days, and only while the backend is running.
-- Closed (deleted) bills stay `pending` in `payments` and are skipped after 2 days.
-- Tests are manual; there are no automated backend tests yet.
+- Refunds are paid back by hand by an admin.
+- The job only checks payments from the last 2 days, and only while this server is running.
+- Confirmation emails are sent only while this server is running, for payments from the last day.
+
+## Old Billplz payments
+
+Billplz was replaced by HitPay. Old rows in `payments` and the `billplz_id` column are kept,
+so past bookings still show how they were paid.

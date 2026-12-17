@@ -61,16 +61,4 @@ drop trigger if exists refund_atomic_status on public.refunds;
 create trigger refund_atomic_status after update of status on public.refunds
 for each row when (old.status is distinct from new.status)
 execute function checkout_private.refund_after_status_write();
-
--- A permanent claim prevents concurrent or uncertain provider retries from
--- issuing another payable bill. Only the trusted backend may access it.
-create table if not exists public.payment_bill_claims (
- booking_id uuid primary key references public.bookings(id) on delete restrict,
- state text not null default 'creating' check(state in ('creating','ready','uncertain')),
- billplz_id text, payment_url text, created_at timestamptz not null default now(),
- updated_at timestamptz not null default now()
-);
-alter table public.payment_bill_claims enable row level security;
-revoke all on public.payment_bill_claims from public,anon,authenticated;
-grant select,insert,update on public.payment_bill_claims to service_role;
 commit;

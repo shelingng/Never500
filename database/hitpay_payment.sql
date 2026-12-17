@@ -99,7 +99,7 @@ begin
      or v_booking.booking_reference is null then
     return jsonb_build_object('action', 'amount_rejected');
   end if;
-  -- A Billplz bill, cash payment, or any other paid row blocks a second collection.
+  -- An old Billplz bill, cash payment, or any other paid row blocks a second collection.
   if exists (
     select 1 from public.payments
     where booking_id = v_booking.id
@@ -539,156 +539,6 @@ begin
   where hitpay_payment_request_id = p_request_id and status in ('pending', 'unknown', 'creating');
 end $$;
 
--- Used by the Billplz server before it creates a bill. HitPay uses the same
--- rule inside claim_hitpay_checkout. Failed and abandoned rows do not block.
-create or replace function public.payment_collector_conflict(
-  p_booking_id uuid,
-  p_gateway text
-) returns text
-language plpgsql security definer set search_path = '' as $$
-begin
-  if coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '')
-     is distinct from 'service_role' then
-    raise exception using errcode = '42501', message = 'FORBIDDEN';
-  end if;
-  if p_booking_id is null or p_gateway not in ('hitpay', 'billplz') then
-    return 'rejected';
-  end if;
-  perform pg_advisory_xact_lock(hashtextextended('krp_checkout_v1', 0));
-  perform 1 from public.bookings where id = p_booking_id for update;
-  if not found then return 'missing'; end if;
-
-  if exists (
-    select 1 from public.payments
-    where booking_id = p_booking_id
-      and status = 'paid'
-      and coalesce(payment_gateway, '') is distinct from p_gateway
-  ) then
-    return 'other_gateway';
-  end if;
-
-  if p_gateway = 'billplz' and exists (
-    select 1 from public.payments
-    where booking_id = p_booking_id
-      and payment_gateway = 'hitpay'
-      and status in ('creating', 'unknown', 'pending', 'review', 'paid')
-  ) then
-    return 'other_gateway';
-  end if;
-
-  if p_gateway = 'hitpay' and exists (
-    select 1 from public.payments
-    where booking_id = p_booking_id
-      and status in ('creating', 'unknown', 'pending', 'review', 'paid')
-      and (
-        payment_gateway = 'billplz'
-        or (billplz_id is not null and coalesce(payment_gateway, '') is distinct from 'hitpay')
-      )
-  ) then
-    return 'other_gateway';
-  end if;
-  return 'ok';
-end $$;
-
--- Reserves the booking for Billplz before the Billplz API is called.
--- The row is inserted in this same locked transaction, so HitPay cannot start too.
-create or replace function public.claim_billplz_payment(
-  p_user_id uuid,
-  p_booking_id uuid
-) returns jsonb
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_now timestamptz := clock_timestamp();
-  v_booking public.bookings%rowtype;
-  v_payment public.payments%rowtype;
-  v_payment_id uuid;
-begin
-  if coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '')
-     is distinct from 'service_role' then
-    raise exception using errcode = '42501', message = 'FORBIDDEN';
-  end if;
-  perform pg_advisory_xact_lock(hashtextextended('krp_checkout_v1', 0));
-  select * into v_booking from public.bookings where id = p_booking_id for update;
-  if not found or v_booking.user_id is distinct from p_user_id then
-    return jsonb_build_object('action', 'not_found');
-  end if;
-  if v_booking.status is distinct from 'pending_payment'
-     or v_booking.payment_deadline is null
-     or v_booking.payment_deadline <= v_now then
-    return jsonb_build_object('action', 'hold_expired');
-  end if;
-  if public.payment_collector_conflict(p_booking_id, 'billplz') = 'other_gateway' then
-    return jsonb_build_object('action', 'other_gateway');
-  end if;
-
-  select * into v_payment from public.payments
-  where booking_id = v_booking.id
-    and (payment_gateway = 'billplz' or billplz_id is not null)
-    and status in ('creating', 'pending')
-  order by created_at desc nulls last
-  limit 1
-  for update;
-  if found then
-    if v_payment.billplz_id is not null then
-      return jsonb_build_object('action', 'reuse', 'billplz_id', v_payment.billplz_id);
-    end if;
-    if coalesce(v_payment.updated_at, v_payment.created_at, v_now) > v_now - interval '3 minutes' then
-      return jsonb_build_object('action', 'in_progress', 'payment_id', v_payment.id);
-    end if;
-    return jsonb_build_object('action', 'blocked', 'payment_id', v_payment.id);
-  end if;
-
-  insert into public.payments (
-    booking_id, amount, payment_method, payment_gateway, status, created_at, updated_at
-  ) values (
-    v_booking.id, v_booking.total_amount, 'fpx', 'billplz', 'creating', v_now, v_now
-  ) returning id into v_payment_id;
-  return jsonb_build_object('action', 'create', 'payment_id', v_payment_id);
-end $$;
-
-create or replace function public.link_billplz_bill(
-  p_payment_id uuid,
-  p_billplz_id text
-) returns text
-language plpgsql security definer set search_path = '' as $$
-declare
-  v_id uuid;
-begin
-  if coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '')
-     is distinct from 'service_role' then
-    raise exception using errcode = '42501', message = 'FORBIDDEN';
-  end if;
-  if p_payment_id is null or p_billplz_id is null or length(btrim(p_billplz_id)) = 0 then
-    return 'rejected';
-  end if;
-  update public.payments set
-    billplz_id = p_billplz_id,
-    status = 'pending',
-    updated_at = clock_timestamp()
-  where id = p_payment_id
-    and payment_gateway = 'billplz'
-    and status = 'creating'
-    and billplz_id is null
-  returning id into v_id;
-  if v_id is null then return 'missing'; end if;
-  return 'linked';
-end $$;
-
-create or replace function public.abandon_billplz_payment(p_payment_id uuid)
-returns void
-language plpgsql security definer set search_path = '' as $$
-begin
-  if coalesce(auth.jwt() ->> 'role', current_setting('request.jwt.claim.role', true), '')
-     is distinct from 'service_role' then
-    raise exception using errcode = '42501', message = 'FORBIDDEN';
-  end if;
-  update public.payments set status = 'abandoned', updated_at = clock_timestamp()
-  where id = p_payment_id
-    and payment_gateway = 'billplz'
-    and status = 'creating'
-    and billplz_id is null;
-end $$;
-
 revoke all on function public.claim_hitpay_checkout(uuid, uuid) from public, anon, authenticated;
 revoke all on function public.begin_hitpay_post(uuid) from public, anon, authenticated;
 revoke all on function public.link_hitpay_request(uuid, text, text, text, numeric, text, text) from public, anon, authenticated;
@@ -697,10 +547,6 @@ revoke all on function public.abandon_hitpay_checkout(uuid) from public, anon, a
 revoke all on function public.mark_hitpay_review(uuid, text) from public, anon, authenticated;
 revoke all on function public.confirm_hitpay_payment(text, numeric, text, text, timestamptz, text, text) from public, anon, authenticated;
 revoke all on function public.record_hitpay_failure(text) from public, anon, authenticated;
-revoke all on function public.payment_collector_conflict(uuid, text) from public, anon, authenticated;
-revoke all on function public.claim_billplz_payment(uuid, uuid) from public, anon, authenticated;
-revoke all on function public.link_billplz_bill(uuid, text) from public, anon, authenticated;
-revoke all on function public.abandon_billplz_payment(uuid) from public, anon, authenticated;
 
 grant execute on function public.claim_hitpay_checkout(uuid, uuid) to service_role;
 grant execute on function public.begin_hitpay_post(uuid) to service_role;
@@ -710,10 +556,6 @@ grant execute on function public.abandon_hitpay_checkout(uuid) to service_role;
 grant execute on function public.mark_hitpay_review(uuid, text) to service_role;
 grant execute on function public.confirm_hitpay_payment(text, numeric, text, text, timestamptz, text, text) to service_role;
 grant execute on function public.record_hitpay_failure(text) to service_role;
-grant execute on function public.payment_collector_conflict(uuid, text) to service_role;
-grant execute on function public.claim_billplz_payment(uuid, uuid) to service_role;
-grant execute on function public.link_billplz_bill(uuid, text) to service_role;
-grant execute on function public.abandon_billplz_payment(uuid) to service_role;
 
 commit;
 
@@ -728,10 +570,6 @@ commit;
 -- drop function if exists public.mark_hitpay_checkout_unknown(uuid);
 -- drop function if exists public.link_hitpay_request(uuid, text, text, text, numeric, text, text);
 -- drop function if exists public.link_hitpay_request(uuid, text, text, text, numeric, text);
--- drop function if exists public.abandon_billplz_payment(uuid);
--- drop function if exists public.link_billplz_bill(uuid, text);
--- drop function if exists public.claim_billplz_payment(uuid, uuid);
--- drop function if exists public.payment_collector_conflict(uuid, text);
 -- drop function if exists public.begin_hitpay_post(uuid);
 -- drop function if exists public.claim_hitpay_checkout(uuid, uuid);
 -- drop index if exists public.uq_payments_one_open_hitpay;
