@@ -4,9 +4,10 @@ import '../services/auth_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.completeProfile = false});
+  const AuthScreen({super.key, this.completeProfile = false, this.authService});
 
   final bool completeProfile;
+  final AuthService? authService;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -15,7 +16,7 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   // Using standard GlobalKey to avoid generic bracket deletion
   final _formKey = GlobalKey();
-  final _authService = AuthService();
+  late final AuthService _authService = widget.authService ?? AuthService();
 
   final nameController = TextEditingController();
   final emailController = TextEditingController();
@@ -94,6 +95,10 @@ class _AuthScreenState extends State<AuthScreen> {
         );
       }
     } catch (e) {
+      // Log before the mounted check: the screen may already be closed.
+      debugPrint(
+        '${isSignup ? 'Sign-up' : 'Sign-in'} failed: ${AuthService.logSummary(e)}',
+      );
       if (!mounted) return;
       setState(() {
         message = AuthService.messageForError(e);

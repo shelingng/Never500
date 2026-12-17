@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../models/refund_policy.dart';
 import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
@@ -596,6 +598,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                 ListView(
                   padding: const EdgeInsets.only(bottom: 24),
                   children: [
+                    PaymentReceiptBanner(email: widget.email),
                     _buildFacilityPhotos(),
                     const SizedBox(height: 16),
 
@@ -1376,7 +1379,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                   '3. Proper Attire: Non-marking sports shoes and appropriate sportswear are strictly required on all badminton courts and gym areas.',
                 ),
                 _bulletPoint(
-                  '4. Cancellation & Refunds: Students cannot cancel bookings or submit refund requests. KRP Management handles eligible refunds when a booked facility is closed, under maintenance, or otherwise unavailable. Students can view refund progress under My Bookings.',
+                  '4. Cancellation & Refunds: $studentRefundPolicy See My Bookings > Refund status.',
                 ),
                 _bulletPoint(
                   '5. Non-transferable: Reservations cannot be transferred or sublet to third parties without KRP management consent.',

@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/booking_order.dart';
+import '../models/refund_policy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/booking_service.dart';
+import '../services/payment_return_store.dart';
+import 'summary_tile.dart';
 
 // SCRUM-48: the student's saved booking history, loaded from Supabase so it is
 // the same on every device. Used by Profile > My bookings and Booking Records.
@@ -24,21 +27,17 @@ class BookingHistoryView extends StatefulWidget {
   /// Overridable for tests; real use is the current time.
   final DateTime Function()? clock;
 
-  /// Opens the Billplz page. Overridable for tests; real use opens a new tab.
+  /// Opens the checkout page. Overridable for tests.
+  /// Web replaces this tab so HitPay can return here. Mobile uses the browser.
   final Future<bool> Function(Uri url)? openUrl;
 
-  const BookingHistoryView({
-    super.key,
-    this.service,
-    this.clock,
-    this.openUrl,
-  });
+  const BookingHistoryView({super.key, this.service, this.clock, this.openUrl});
 
   @override
-  State<BookingHistoryView> createState() => _BookingHistoryViewState();
+  State<BookingHistoryView> createState() => BookingHistoryViewState();
 }
 
-class _BookingHistoryViewState extends State<BookingHistoryView> {
+class BookingHistoryViewState extends State<BookingHistoryView> {
   late final BookingService _service = widget.service ?? BookingService();
   List<BookingOrder>? _orders;
   String? _error;
@@ -53,26 +52,35 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
               (u) => launchUrl(
                 u,
                 mode: LaunchMode.externalApplication,
-                webOnlyWindowName: '_blank',
+                webOnlyWindowName: BookingService.sandboxCheckoutWindowName(),
               ))
           .call(url);
 
-  // SCRUM-48 (S14): reopen the Billplz page for a booking that is still held.
-  // The backend returns the existing bill if there is one, so paying again
-  // never creates a second charge.
+  // Reopen the existing HitPay sandbox checkout. The edge function reads the
+  // stored request first, so paying again does not create a second charge.
   Future<void> _payNow(BookingOrder order) async {
     if (_opening.contains(order.id)) return;
     setState(() => _opening.add(order.id));
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final url = await _service.createBillplzPayment(order.id);
+      final created = await _service.createHitpayPayment(order.id);
+      final url = created['paymentUrl']?.toString();
+      if (url == null || !BookingService.isSandboxCheckoutUrl(url)) {
+        throw const PaymentException(
+          'HitPay did not return a sandbox checkout page.',
+        );
+      }
+      await PaymentReturnStore.instance.remember(order.id);
       final opened = await _open(Uri.parse(url));
+      if (!opened) await PaymentReturnStore.instance.clear();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
             opened
-                ? 'Payment page opened. After paying, tap "I\'ve paid, check status".'
-                : 'Could not open the payment page. Allow pop-ups and try again.',
+                ? (BookingService.opensCheckoutInCurrentTab
+                      ? 'Payment page opened in this tab. After you pay, HitPay returns you to KRP PLAY.'
+                      : 'Payment page opened. After paying, return to KRP PLAY and check the status.')
+                : 'Could not open the payment page. Try again.',
           ),
         ),
       );
@@ -100,9 +108,12 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
     _load();
   }
 
-  Future<void> _load() async {
+  /// Loads again but keeps the list on screen. Used by pull to refresh.
+  Future<void> reload() => _load(keepList: _orders != null);
+
+  Future<void> _load({bool keepList = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !keepList;
       _error = null;
     });
     try {
@@ -122,7 +133,8 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Your bookings could not be loaded. Check your connection and try again.';
+        _error =
+            'Your bookings could not be loaded. Check your connection and try again.';
       });
     }
   }
@@ -189,7 +201,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
   Widget _header(List<BookingOrder> orders, DateTime now) {
     final next = _nextSession(orders, now);
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 16, 8, 18),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [_darkGreen, Color(0xFF1F5A41)],
@@ -260,11 +272,6 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: _load,
-            icon: const Icon(Icons.refresh, color: Colors.white),
-          ),
         ],
       ),
     );
@@ -316,61 +323,15 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
 
   Widget _groupTile(OrderGroup group, int count, bool isSelected) {
     final (tint, accent) = _badgeColors(group);
-    return Material(
+    return SummaryTile(
       key: ValueKey('tab-${group.name}'),
-      color: isSelected ? _green : Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => setState(() => _selected = group),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: isSelected ? _green : _divider),
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: isSelected ? _lime : tint,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  _groupIcon(group),
-                  size: 18,
-                  color: isSelected ? _green : accent,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '$count',
-                      style: TextStyle(
-                        color: isSelected ? Colors.white : _green,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      _groupTitle(group),
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isSelected ? Colors.white70 : _muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      count: count,
+      label: _groupTitle(group),
+      icon: _groupIcon(group),
+      tint: tint,
+      accent: accent,
+      selected: isSelected,
+      onTap: () => setState(() => _selected = group),
     );
   }
 
@@ -432,11 +393,25 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
     OrderGroup.cancelled => (const Color(0xFFFDECEC), const Color(0xFFC62828)),
   };
 
+  /// Each ended status has its own colour, so red only means KRP closed it.
+  (Color, Color) _statusColors(String status) {
+    final s = status.toLowerCase();
+    if (s.contains('refund')) {
+      return (const Color(0xFFE7F0FA), const Color(0xFF1D5B96));
+    }
+    if (s.contains('closed') || s.contains('management')) {
+      return _badgeColors(OrderGroup.cancelled);
+    }
+    return _badgeColors(OrderGroup.past); // expired or cancelled before paying
+  }
+
   // ---------- Booking card ----------
 
   Widget _orderCard(BookingOrder order, DateTime now) {
     final group = order.groupAt(now);
-    final (badgeBg, badgeFg) = _badgeColors(group);
+    final (badgeBg, badgeFg) = group == OrderGroup.cancelled
+        ? _statusColors(order.status)
+        : _badgeColors(group);
     final facilities = {for (final s in order.sessions) s.facilityName};
     final title = facilities.isEmpty
         ? 'Booking'
@@ -572,6 +547,8 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                     // Sessions.
                     for (final session in order.sessions)
                       _sessionRow(session, showFacility: facilities.length > 1),
+                    for (final refund in order.refunds)
+                      _refundNotice(refund, now),
                     if (order.holdActiveAt(now)) _holdNotice(order),
                     const SizedBox(height: 6),
                     const Divider(height: 18, color: _divider),
@@ -588,6 +565,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
 
   Widget _sessionRow(OrderSession session, {required bool showFacility}) {
     final cancelled = session.isCancelled;
+    final endedColor = _statusColors(session.status).$2;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -600,7 +578,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
           Icon(
             Icons.schedule,
             size: 16,
-            color: cancelled ? const Color(0xFFC62828) : _green,
+            color: cancelled ? endedColor : _green,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -621,7 +599,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                 Text(
                   '${_dayLabel(session.date)} · ${session.sessionStatusLabel}',
                   style: TextStyle(
-                    color: cancelled ? const Color(0xFFC62828) : _muted,
+                    color: cancelled ? endedColor : _muted,
                     fontSize: 11,
                   ),
                 ),
@@ -634,6 +612,72 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
               color: _green,
               fontSize: 12,
               fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Says why the session was cancelled and what happens to the money.
+  Widget _refundNotice(OrderRefund refund, DateTime now) {
+    final (background, color, icon) = refund.isRefunded
+        ? (
+            const Color(0xFFE7F0FA),
+            const Color(0xFF1D5B96),
+            Icons.check_circle_outline,
+          )
+        : refund.isFailed
+        ? (
+            const Color(0xFFFDECEC),
+            const Color(0xFFB13D35),
+            Icons.error_outline,
+          )
+        : (
+            const Color(0xFFFFF8E6),
+            const Color(0xFF8A6100),
+            Icons.currency_exchange,
+          );
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  refund.title,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                for (final line in [
+                  refund.why,
+                  refund.nextStep(
+                    now,
+                    (d) => formatKlInstant(d).split(', ').first,
+                  ),
+                ])
+                  if (line.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        line,
+                        style: const TextStyle(color: _green, fontSize: 13),
+                      ),
+                    ),
+              ],
             ),
           ),
         ],
@@ -694,8 +738,7 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
             ],
           ),
           const SizedBox(height: 14),
-          if (_service.usesRealPayment) ...[
-            SizedBox(
+          SizedBox(
               height: 48,
               child: FilledButton.icon(
                 key: ValueKey('pay-${order.id}'),
@@ -746,17 +789,11 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
                 ),
               ),
             ),
-            const Text(
-              'Secure payment by Billplz (FPX). Opens in a new tab.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: _muted, fontSize: 11),
-            ),
-          ] else
-            const Text(
-              'Online payment is not set up in this app run. '
-              'Start the app with the payment backend to pay.',
-              style: TextStyle(color: amber, fontSize: 11),
-            ),
+          const Text(
+            'SANDBOX / TEST PAYMENT. Opens the HitPay sandbox checkout.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted, fontSize: 11),
+          ),
         ],
       ),
     );
@@ -788,8 +825,11 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.confirmation_number_outlined,
-                      size: 14, color: _muted),
+                  const Icon(
+                    Icons.confirmation_number_outlined,
+                    size: 14,
+                    color: _muted,
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     order.shortReference,
@@ -820,7 +860,8 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
       text = 'Demo payment. No money was charged.';
       icon = Icons.science_outlined;
     } else if (payment != null) {
-      text = 'Paid ${formatRinggit(payment.amount)} by ${payment.methodLabel}'
+      text =
+          'Paid ${formatRinggit(payment.amount)} by ${payment.methodLabel}'
           '${payment.paidAt != null ? ' · ${formatKlInstant(payment.paidAt!)}' : ''}';
       icon = Icons.verified_outlined;
     } else if (order.holdActiveAt(now)) {
@@ -836,7 +877,10 @@ class _BookingHistoryViewState extends State<BookingHistoryView> {
         Icon(icon, size: 14, color: _muted),
         const SizedBox(width: 6),
         Flexible(
-          child: Text(text, style: const TextStyle(color: _muted, fontSize: 12)),
+          child: Text(
+            text,
+            style: const TextStyle(color: _muted, fontSize: 12),
+          ),
         ),
       ],
     );

@@ -3,6 +3,8 @@
 // without a database. Times follow docs/architecture.md section 4.4: sessions
 // are Kuala Lumpur wall-clock, instants are shown in KL time (UTC+8).
 
+import 'refund_policy.dart';
+
 /// The four history tabs. A booking is in exactly one of them.
 enum OrderGroup { upcoming, pending, past, cancelled }
 
@@ -142,11 +144,14 @@ class OrderPayment {
   bool get isDemo =>
       status == 'simulated_success' || gateway == 'prototype_demo';
 
-  String get methodLabel => switch (method) {
-    'fpx' => 'FPX online banking',
-    'touch_n_go_ewallet' => "Touch 'n Go eWallet",
-    _ => method ?? '-',
-  };
+  String get methodLabel {
+    if (gateway == 'hitpay') return 'HitPay sandbox';
+    return switch (method) {
+      'fpx' => 'FPX online banking',
+      'touch_n_go_ewallet' => "Touch 'n Go eWallet",
+      _ => method ?? '-',
+    };
+  }
 }
 
 class BookingOrder {
@@ -159,6 +164,7 @@ class BookingOrder {
   final bool isDemo;
   final List<OrderSession> sessions; // sorted by start time
   final List<OrderPayment> payments;
+  final List<OrderRefund> refunds;
 
   const BookingOrder({
     required this.id,
@@ -170,6 +176,7 @@ class BookingOrder {
     this.isDemo = false,
     required this.sessions,
     required this.payments,
+    this.refunds = const [],
   });
 
   /// Builds an order from a `bookings` row with nested `booking_items`
@@ -220,8 +227,11 @@ class BookingOrder {
             status: (p['status'] ?? '').toString().toLowerCase(),
             method: p['payment_method']?.toString(),
             gateway: p['payment_gateway']?.toString(),
-            reference: (p['transaction_reference'] ?? p['billplz_id'])
-                ?.toString(),
+            reference:
+                (p['transaction_reference'] ??
+                        p['hitpay_payment_request_id'] ??
+                        p['billplz_id'])
+                    ?.toString(),
             paidAt: _parseInstant(p['paid_at']),
             amount: _parseNum(p['amount']),
           );
@@ -238,6 +248,10 @@ class BookingOrder {
       isDemo: row['is_demo'] == true,
       sessions: sessions,
       payments: payments,
+      refunds: [
+        for (final raw in (row['refunds'] as List? ?? const []))
+          OrderRefund.fromRow(Map<String, dynamic>.from(raw as Map)),
+      ],
     );
   }
 
@@ -258,6 +272,15 @@ class BookingOrder {
       _status == 'pending_payment' &&
       paymentDeadline != null &&
       paymentDeadline!.isAfter(now.toUtc());
+
+  /// A report can be linked to a booking until 7 days after its last session.
+  bool canReportAt(DateTime now) {
+    final end = sessions.isEmpty
+        ? createdAt
+        : sessions.map((s) => s.endsAt).reduce((a, b) => a.isAfter(b) ? a : b);
+    return end != null &&
+        end.add(const Duration(days: 7)).isAfter(now.toUtc());
+  }
 
   /// Which history tab the order belongs to at [now].
   OrderGroup groupAt(DateTime now) {

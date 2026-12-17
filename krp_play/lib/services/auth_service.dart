@@ -1,6 +1,25 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
+  /// Tests pass their own [client]; the app uses the shared one.
+  AuthService({SupabaseClient? client}) : _client = client;
+
+  final SupabaseClient? _client;
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
+
+  /// SCRUM-37: the original error for developers, without personal details.
+  /// Server messages can repeat an email or matric number, so only the type
+  /// and code are kept. Never log the request, which contains the password.
+  static String logSummary(Object error) {
+    if (error is AuthException) {
+      return 'AuthException(code: ${error.code}, status: ${error.statusCode})';
+    }
+    if (error is PostgrestException) {
+      return 'PostgrestException(code: ${error.code})';
+    }
+    return error.runtimeType.toString();
+  }
+
   /// Keep provider errors and database details out of user-facing messages.
   static String messageForError(Object error) {
     if (error is AuthException) {
@@ -52,8 +71,6 @@ class AuthService {
     }
     return 'We couldn’t complete your request. Please try again.';
   }
-
-  final _supabase = Supabase.instance.client;
 
   // Sign Up & Create Profile
   signUp({

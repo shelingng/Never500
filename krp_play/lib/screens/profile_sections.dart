@@ -19,6 +19,8 @@ class _LocalReport {
   final List<_ReportPhoto> photos;
   final String? samplePhotoAsset;
   final String status;
+  final String adminResponse;
+  final DateTime? respondedAt;
 
   const _LocalReport({
     required this.id,
@@ -30,6 +32,8 @@ class _LocalReport {
     required this.photos,
     this.samplePhotoAsset,
     this.status = 'Submitted',
+    this.adminResponse = '',
+    this.respondedAt,
   });
 }
 
@@ -37,6 +41,8 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   bool _showReport = false;
   String _reportCategory = 'Booking Issue';
   String? _bookingId;
+  List<BookingOrder> _orders = []; // one per booking, newest first
+  bool _reportOrdersFailed = false;
   final _reportTitle = TextEditingController();
   final _description = TextEditingController();
 
@@ -60,6 +66,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   ];
 
   List<Booking> get _bookings;
+  BookingService get _service => widget.bookingService ?? BookingService();
 
   @override
   void initState() {
@@ -69,7 +76,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
 
   Future<void> _fetchLiveReports() async {
     try {
-      final results = await BookingService().getUserReports();
+      final results = await _service.getUserReports();
       if (mounted) {
         setState(() {
           _reports.clear();
@@ -113,6 +120,10 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                 facility: facilityName,
                 dateTime: '${_shortDate(createdAt)} · ${_clockTime(createdAt)}',
                 description: desc,
+                adminResponse: (row['admin_response'] ?? '').toString().trim(),
+                respondedAt: DateTime.tryParse(
+                  (row['reviewed_at'] ?? '').toString(),
+                ),
                 photos: prototypePhotoCache[desc] ?? const [],
                 status: row['status'] == 'submitted'
                     ? 'Submitted'
@@ -150,20 +161,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            tooltip: 'Refresh refund status',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {}),
-          ),
-        ),
         _card(
           color: const Color(0xFFEFF4EF),
-          child: const Text(
-            'Students cannot cancel bookings or submit refund requests. KRP Management handles eligible refunds when a booked facility is closed, under maintenance, or otherwise unavailable. Students can view refund progress here.',
-            style: TextStyle(height: 1.4),
-          ),
+          child: const Text(studentRefundPolicy, style: TextStyle(height: 1.4)),
         ),
         const SizedBox(height: 12),
         FutureBuilder<List<dynamic>>(
@@ -199,8 +199,8 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
               );
             }
 
-            return Column(
-              children: rows.map((raw) {
+            return StudentRefundList(
+              refunds: rows.map((raw) {
                 final r = Map<String, dynamic>.from(raw as Map);
                 final bid = (r['booking_id'] ?? '').toString().trim();
                 final linkedBooking = bookingsById[bid];
@@ -217,97 +217,29 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                     order?['facility_name']?.toString() ??
                     linkedBooking?.facilityName ??
                     'Sports Facility';
-                final facility = [
-                  facilityName,
-                  if (slot != null)
-                    '${slot['slot_date']} · ${slot['start_time']} - ${slot['end_time']}',
-                ].join('\n');
                 final reason = (r['reason'] ?? 'Facility closure or disruption')
                     .toString();
-                final method = (r['refund_method'] ?? 'Bank Transfer')
-                    .toString();
-                final channel = (r['refund_channel'] ?? '').toString().trim();
-                final displayMethod = channel.isNotEmpty
-                    ? '$method · $channel'
-                    : method;
-                final rawStatus = (r['status'] ?? 'awaiting_action')
-                    .toString()
-                    .trim()
-                    .toLowerCase();
-                final badgeLabel = switch (rawStatus) {
-                  'refunded' => 'REFUNDED',
-                  'failed' => 'FAILED',
-                  'processing' => 'PROCESSING',
-                  _ => 'AWAITING ACTION',
-                };
-                final amountVal = r['amount'] is num
-                    ? (r['amount'] as num).toDouble()
-                    : (double.tryParse(r['amount']?.toString() ?? '') ?? 0);
-
-                return _refundCard(
-                  displayId,
-                  facility,
-                  reason,
-                  displayMethod,
-                  'RM ${amountVal.toStringAsFixed(2)}',
-                  badgeLabel,
+                return RefundCard(
+                  reference: displayId,
+                  amount: num.tryParse('${r['amount']}') ?? 0,
+                  status: (r['status'] ?? '').toString().trim().toLowerCase(),
+                  facility: facilityName,
+                  session: slot == null
+                      ? ''
+                      : '${formatKlDate(DateTime.parse('${slot['slot_date']}'))} · '
+                            '${formatSessionTime('${slot['start_time']}')} - '
+                            '${formatSessionTime('${slot['end_time']}')}',
+                  reason: reason,
+                  remark: (r['manual_remark'] ?? '').toString().trim(),
+                  proofPath: (r['proof_path'] ?? '').toString().trim(),
+                  failureReason: (r['failure_reason'] ?? '').toString().trim(),
+                  completedAt: DateTime.tryParse('${r['completed_at']}'),
                 );
               }).toList(),
             );
           },
         ),
       ],
-    );
-  }
-
-  Widget _refundCard(
-    String id,
-    String court,
-    String reason,
-    String method,
-    String amount,
-    String status,
-  ) {
-    final color = status == 'REFUNDED'
-        ? _green
-        : status == 'FAILED'
-        ? const Color(0xFFB3261E)
-        : const Color(0xFFB36B00);
-    final background = status == 'REFUNDED'
-        ? _pale
-        : status == 'FAILED'
-        ? const Color(0xFFFCE8E6)
-        : const Color(0xFFFFF0D8);
-    return _card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  id,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              _badge(status, background, color),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            court,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          _labelValue('Reason', reason),
-          _labelValue('Refund method', method),
-          _labelValue('Amount', amount),
-        ],
-      ),
     );
   }
 
@@ -354,7 +286,10 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       const SizedBox(height: 12),
       if (!_showReport)
         FilledButton.icon(
-          onPressed: () => setState(() => _showReport = true),
+          onPressed: () {
+            setState(() => _showReport = true);
+            _loadReportOrders();
+          },
           icon: const Icon(Icons.add),
           label: const Text('Create Report'),
           style: FilledButton.styleFrom(
@@ -386,11 +321,43 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     ],
   );
 
+  List<BookingOrder> get _reportableOrders {
+    final now = DateTime.now();
+    return _orders.where((order) => order.canReportAt(now)).toList();
+  }
+
+  /// The chosen booking, or null if it is no longer offered.
+  String? get _linkedBookingId =>
+      _reportableOrders.any((order) => order.id == _bookingId)
+      ? _bookingId
+      : null;
+
+  /// `Badminton Court 01 +1 more · 28 Nov 2026 · Paid & confirmed`
+  String _orderSummary(BookingOrder order) {
+    final status = order.statusLabelAt(DateTime.now());
+    if (order.sessions.isEmpty) return status;
+    final first = order.sessions.first;
+    final more = order.sessions.length - 1;
+    return '${first.facilityName}${more > 0 ? ' +$more more' : ''} · '
+        '${formatKlDate(first.date)} · $status';
+  }
+
+  Future<void> _loadReportOrders() async {
+    try {
+      final orders = await _service.getMyOrders();
+      if (!mounted) return;
+      setState(() {
+        _orders = orders;
+        _reportOrdersFailed = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _reportOrdersFailed = true);
+    }
+  }
+
   Widget _reportForm() {
-    final bookings = _bookings;
-    final bookingValue = bookings.any((item) => item.id == _bookingId)
-        ? _bookingId
-        : null;
+    final orders = _reportableOrders;
+    final bookingValue = _linkedBookingId;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,36 +383,66 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField(
-            value: bookingValue,
+          DropdownButtonFormField<String?>(
+            key: ValueKey('booking-${orders.length}-$bookingValue'),
+            initialValue: bookingValue,
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Related booking (optional)',
               border: OutlineInputBorder(),
             ),
-            items: bookings
-                .map(
-                  (item) => DropdownMenuItem(
-                    value: item.id.toString(),
-                    child: Text(
-                      '${item.id} - ${item.facilityName} - ${item.date.day} ${_month(item.date.month)} ${_bookingTime(item)}',
-                      overflow: TextOverflow.ellipsis,
-                    ),
+            selectedItemBuilder: (_) => [
+              const Text('None'),
+              for (final order in orders)
+                Text(
+                  '${order.shortReference} · ${_orderSummary(order)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('None')),
+              for (final order in orders)
+                DropdownMenuItem<String?>(
+                  value: order.id,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        order.shortReference,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        _orderSummary(order),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: _muted),
+                      ),
+                    ],
                   ),
-                )
-                .toList(),
-            onChanged: bookings.isEmpty
+                ),
+            ],
+            onChanged: orders.isEmpty
                 ? null
-                : (value) => setState(() => _bookingId = value?.toString()),
+                : (value) => setState(() => _bookingId = value),
           ),
-          if (bookings.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'No bookings available to link.',
-                style: TextStyle(fontSize: 12, color: Colors.black54),
-              ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _reportOrdersFailed
+                  ? 'Your bookings could not be loaded. You can still send the report.'
+                  : orders.isEmpty
+                  ? 'No recent bookings to link.'
+                  : 'Shows bookings up to 7 days after the session.',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
             ),
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _reportTitle,
@@ -713,9 +710,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     try {
       prototypePhotoCache[description] = List.from(_draftPhotos);
 
-      await BookingService().createReport(
+      await _service.createReport(
         category: _reportCategory,
-        bookingId: _bookingId,
+        bookingId: _linkedBookingId,
         subject: title,
         description: description,
         photos: _draftPhotos
@@ -749,104 +746,87 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
 
     return Card(
       color: Colors.white,
-      margin: const EdgeInsets.only(bottom: 14),
+      margin: const EdgeInsets.only(bottom: 16),
       elevation: 2,
-      shadowColor: const Color(0x221A332C),
+      shadowColor: const Color(0x331A332C),
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              report.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: _green,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                height: 1.15,
-              ),
-            ),
-            if (report.description.isNotEmpty) ...[
-              const SizedBox(height: 5),
-              Text(
-                report.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF66756D),
-                  fontSize: 13,
-                  height: 1.35,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ReportStatusBanner(status: report.status),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _reportTag(
-                  report.category,
-                  const Color(0xFFEAF0EC),
-                  const Color(0xFF52645A),
-                ),
-                _reportStatusTag(report.status),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(
-                  Icons.event_note_outlined,
-                  size: 17,
-                  color: Color(0xFF66756D),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    '${report.facility} · ${report.dateTime}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: _green,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
+                Text(
+                  report.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _green,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    height: 1.2,
                   ),
                 ),
+                if (report.description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    report.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _muted,
+                      fontSize: 14,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                ReportMetaRow(Icons.sell_outlined, report.category),
+                ReportMetaRow(Icons.place_outlined, report.facility),
+                ReportMetaRow(
+                  Icons.event_note_outlined,
+                  'Sent ${report.dateTime}',
+                ),
+                if (hasPhoto) ...[
+                  const SizedBox(height: 12),
+                  _reportThumbnails(
+                    _LocalReport(
+                      id: report.id,
+                      category: report.category,
+                      title: report.title,
+                      facility: report.facility,
+                      dateTime: report.dateTime,
+                      description: report.description,
+                      photos: cachedPhotos,
+                      samplePhotoAsset: report.samplePhotoAsset,
+                      status: report.status,
+                    ),
+                  ),
+                ],
+                // SCRUM-75: the response saved by the admin, in full.
+                if (report.adminResponse.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  AdminReplyBox(
+                    status: report.status,
+                    reply: report.adminResponse,
+                    repliedAt: report.respondedAt,
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  'Report ID  ${report.id}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _muted, fontSize: 11),
+                ),
               ],
             ),
-            if (hasPhoto) ...[
-              const SizedBox(height: 12),
-              _reportThumbnails(
-                _LocalReport(
-                  id: report.id,
-                  category: report.category,
-                  title: report.title,
-                  facility: report.facility,
-                  dateTime: report.dateTime,
-                  description: report.description,
-                  photos: cachedPhotos,
-                  samplePhotoAsset: report.samplePhotoAsset,
-                  status: report.status,
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              'REPORT ID  ${report.id}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFF9AA59E),
-                fontSize: 9,
-                letterSpacing: 0.3,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -885,34 +865,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       }).toList(),
     );
   }
-
-  Widget _reportStatusTag(String status) {
-    final color = switch (status) {
-      'Submitted' => const Color(0xFF946000),
-      'Under Review' => const Color(0xFF2665A6),
-      'Resolved' => const Color(0xFF237346),
-      'Rejected' => const Color(0xFFB13D35),
-      _ => const Color(0xFF66756D),
-    };
-    return _reportTag(status, color.withValues(alpha: 0.12), color);
-  }
-
-  Widget _reportTag(String label, Color background, Color foreground) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: foreground,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
 
   Widget _contactBox(IconData icon, String title, String value) => Container(
     padding: const EdgeInsets.all(10),
@@ -972,44 +924,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     ],
   );
 
-  Widget _labelValue(String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 112,
-          child: Text(
-            label,
-            style: const TextStyle(color: Colors.black54, fontSize: 12),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _badge(String text, Color background, Color foreground) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(
-      text,
-      style: TextStyle(
-        color: foreground,
-        fontSize: 10,
-        fontWeight: FontWeight.bold,
-      ),
-    ),
-  );
-
   Widget _empty(IconData icon, String title, String subtitle) => _card(
     child: Column(
       children: [
@@ -1045,13 +959,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   int _start(Booking booking) =>
       booking.timeSlots.map(_minutes).reduce((a, b) => a < b ? a : b);
 
-  String _bookingTime(Booking booking) {
-    if (booking.timeSlots.isEmpty) return 'Time TBD';
-    final slots = booking.timeSlots.map((e) => _minutes(e.toString())).toList()
-      ..sort();
-    return '${_timeLabel(slots.first)} - ${_timeLabel(slots.last + 60)}';
-  }
-
   int _minutes(String time) {
     try {
       final parts = time.split(' ');
@@ -1063,12 +970,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     } catch (_) {
       return 0;
     }
-  }
-
-  String _timeLabel(int minutes) {
-    final hour24 = (minutes % 1440) ~/ 60;
-    final hour = hour24 % 12 == 0 ? 12 : hour24 % 12;
-    return '$hour:${(minutes % 60).toString().padLeft(2, '0')} ${hour24 < 12 ? 'AM' : 'PM'}';
   }
 
   String _month(int month) => const [

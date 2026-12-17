@@ -3,6 +3,7 @@ import '../../models/student_category.dart';
 import '../../models/booking_order.dart';
 import '../../services/admin_reservations_source.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/pull_to_refresh.dart';
 
 class AdminBookingsTab extends StatefulWidget {
   final AdminReservationsSource? source;
@@ -184,7 +185,11 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             final payments = b['payments'] as List? ?? const [];
             final references = <String>{};
             for (final payment in payments) {
-              for (final key in ['transaction_reference', 'billplz_id']) {
+              for (final key in [
+                'transaction_reference',
+                'billplz_id',
+                'hitpay_payment_request_id',
+              ]) {
                 final value = payment[key]?.toString().trim() ?? '';
                 if (value.isNotEmpty) references.add(value);
               }
@@ -485,6 +490,11 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                     paymentRows[i]['billplz_id']?.toString() ?? 'Not recorded',
                   ),
                   _detailRow(
+                    'HitPay request ID',
+                    paymentRows[i]['hitpay_payment_request_id']?.toString() ??
+                        'Not recorded',
+                  ),
+                  _detailRow(
                     'Paid at',
                     DateTime.tryParse(
                               paymentRows[i]['paid_at']?.toString() ?? '',
@@ -558,7 +568,10 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
         .take(_pageSize)
         .toList();
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: _fetchBookings,
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,11 +603,6 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                     ),
                   ],
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, color: _green),
-                onPressed: _fetchBookings,
-                tooltip: 'Refresh database',
               ),
             ],
           ),
@@ -860,6 +868,7 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
             ),
         ],
       ),
+    ),
     );
   }
 

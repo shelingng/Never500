@@ -3,8 +3,11 @@ import 'refunds.dart';
 import 'user_reports.dart';
 import 'reservations.dart';
 import 'package:flutter/material.dart';
+import '../../models/booking_order.dart' show shortBookingReference;
+import '../../models/refund_policy.dart';
 import '../../models/student_category.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/pull_to_refresh.dart';
 
 class AdminOverviewTab extends StatefulWidget {
   final VoidCallback? onViewAllBookings;
@@ -254,7 +257,10 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
 
     final currentStats = _dashboardStats[_selectedView]!;
 
-    return SingleChildScrollView(
+    return PullToRefresh(
+      onRefresh: _fetchOverviewData,
+      child: SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(24.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -284,11 +290,6 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     ),
                   ),
                 ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, color: Color(0xFF173F32)),
-                onPressed: _fetchOverviewData,
-                tooltip: 'Refresh dashboard',
               ),
             ],
           ),
@@ -526,13 +527,14 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
 
                       return Column(
                         children: [
-                          _buildReservationRow(
-                            (b['booking_reference'] ?? '#KRP-$shortId')
-                                .toString(),
-                            displayName,
-                            displayMatric,
-                            facility,
-                            '$bDate\n$bTime',
+                          RecentReservationRow(
+                            reference:
+                                (b['booking_reference'] ?? '#KRP-$shortId')
+                                    .toString(),
+                            name: displayName,
+                            matric: displayMatric,
+                            facility: facility,
+                            date: '$bDate\n$bTime',
                           ),
                           if (index != _recentReservations.length - 1)
                             const Divider(height: 1),
@@ -543,6 +545,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -815,7 +818,9 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(
-                              (r['refund_reference'] ?? 'Refund').toString(),
+                              shortRefundReference(
+                                (r['refund_reference'] ?? 'Refund').toString(),
+                              ),
                             ),
                             subtitle: Text((r['reason'] ?? '').toString()),
                             trailing: Text(
@@ -859,53 +864,68 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
     );
   }
 
-  Widget _buildReservationRow(
-    String bookingId,
-    String name,
-    String matric,
-    String facility,
-    String date,
-  ) {
+}
+
+/// One line of "Recent reservations". Both sides share the width, so long
+/// names and references never run off a phone screen.
+class RecentReservationRow extends StatelessWidget {
+  final String reference;
+  final String name;
+  final String matric;
+  final String facility;
+  final String date;
+
+  const RecentReservationRow({
+    super.key,
+    required this.reference,
+    required this.name,
+    required this.matric,
+    required this.facility,
+    required this.date,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget line(String text, TextStyle style, {bool end = false}) => Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: end ? TextAlign.right : TextAlign.left,
+      style: style,
+    );
+    const grey = TextStyle(color: Colors.grey, fontSize: 12);
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                bookingId,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                line(
+                  shortBookingReference(reference),
+                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
+                const SizedBox(height: 4),
+                line(
+                  name,
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
-              ),
-              Text(
-                matric,
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
-              ),
-            ],
+                line(matric, grey),
+              ],
+            ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(facility, style: const TextStyle(fontSize: 14)),
-              const SizedBox(height: 4),
-              Text(
-                date,
-                textAlign: TextAlign.right,
-                style: const TextStyle(color: Colors.grey, fontSize: 12),
-              ),
-            ],
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                line(facility, const TextStyle(fontSize: 14), end: true),
+                const SizedBox(height: 4),
+                line(date, grey, end: true),
+              ],
+            ),
           ),
         ],
       ),

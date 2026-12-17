@@ -130,6 +130,9 @@ erDiagram
     text category
     bool is_refund_request
     text status
+    text admin_response
+    uuid reviewed_by
+    timestamptz reviewed_at
   }
   report_attachments {
     uuid id PK
@@ -172,13 +175,16 @@ Key constraints that the rules below depend on:
 | `demo_pay_cart(...)` | App (demo mode only) | `authenticated` | Reserve + confirm with `is_demo = true` and payment `simulated_success`. **Not in the repo** (see §9) |
 | `confirm_billplz_payment(bill, cents, paid_at, ref)` | Backend | `service_role` | Locks, checks amount, records payment, confirms / late-confirms / opens refund in one transaction |
 | `expire_unpaid_bookings()` | Backend job | `service_role` | Expires holds past `payment_deadline` and releases their items |
+| `preview_session_closure(facility, date, start_times)` | Admin app | `authenticated`, admins only | Reads the bookings and refund total that closing would affect. Changes nothing |
+| `close_previewed_sessions(facility, date, start_times, reason, seen_item_ids)` | Admin app | `authenticated`, admins only | Closes only if the affected bookings are still those the admin saw, then records who, when and why in `session_closures` |
+| `review_report(report_id, new_status, response, seen_reviewed_at)` | Admin app | `authenticated`, admins only | Saves status, response, reviewer and time for a student report (see [admin-report-review.md](admin-report-review.md)) |
 
 ### 3.3 Direct table access from the app
 Students may **read** their own `bookings`, `booking_items` and `payments` (RLS), read `facilities`,
 and update only `full_name`, `phone_number` and `matric_number` on their own profile.
-The student report screens insert and list the user's own `reports` (filtered by `user_id`; the `reports` RLS policies are not in the repo, see §9).
-Admin screens currently read and write `bookings`, `refunds`, `refund_events`, `time_slots` and `reports`
-directly through admin RLS policies (see §9).
+The student report screens insert and list the user's own `reports` (RLS in `database/report_review.sql`).
+Admin screens currently read and write `bookings`, `refunds`, `refund_events` and `time_slots`
+directly through admin RLS policies (see §9). They read `reports`, but change them only through `review_report`.
 
 ---
 
@@ -263,17 +269,18 @@ Only `pending_payment` and `confirmed` count as holding the session (unique inde
 ```mermaid
 stateDiagram-v2
   [*] --> awaiting_action: admin closure / late payment
-  awaiting_action --> processing: admin starts transfer
+  awaiting_action --> processing: older records only, no longer used in the app
   awaiting_action --> refunded: admin, with manual_remark
   processing --> refunded: admin, with manual_remark
   awaiting_action --> failed: admin, with failure_reason
   processing --> failed: admin, with failure_reason
+  failed --> refunded: admin, with manual_remark
 ```
 Every change writes a `refund_events` row (`previous_status`, `new_status`, `performed_by`).
-Completing a refund sets the booking to `refunded`. Refunds are paid back manually (`refund_method = manual`, `refund_channel = bank_transfer`).
+Completing a refund sets the booking to `refunded` only when no session in it is still on and no other refund for it is waiting. Refunds are paid back by hand; how they were paid is saved in `manual_remark` (e.g. `Cash`) and the proof photo in `proof_path` (private bucket `refund-proofs`). See [refund-policy.md](refund-policy.md).
 
 ### 5.5 Report (`reports.status`)
-`submitted → under_review → resolved | rejected` (admin). Students create reports; only admins change status.
+`submitted → (under_review) → resolved | rejected` (admin; the review step is optional). Students create reports; only admins change status, through `review_report`. Closing a report needs a response, and `resolved` / `rejected` are final.
 `category`: `facility_problem`, `payment_issue`, `booking_issue`. `is_refund_request` flags refund claims.
 
 ---
@@ -300,6 +307,10 @@ run by hand in **Supabase → SQL Editor**, in this order:
 |---|---|---|
 | 1 | `database/atomic_checkout.sql` | **No**: one-time; aborts on legacy data (see atomic-checkout.md) |
 | 2 | `database/confirm_payment.sql` | Yes (`create or replace`, `if not exists`) |
+| 3 | `database/student_category.sql` | Yes |
+| 4 | `database/report_review.sql` | Yes |
+| 5 | `database/refund_proof.sql` | Yes |
+| 6 | `database/closure_preview.sql` (needs `krp_play/database/admin_session_closure.sql`) | Yes |
 
 Rules for new changes:
 1. Write the change as a new file in `database/`, named after what it does, with the Jira key in a comment.
@@ -328,7 +339,7 @@ These are known gaps, recorded so the team can agree how to fix them. None is fi
 |---|---|---|
 | 1 | Booking statuses are mixed case: `Closed (Maintenance)`, `Refunded` vs `confirmed`, `expired` | Store lowercase `closed` / `refunded`; keep the reason in `admin_note` |
 | 2 | Admin screens write `bookings`, `refunds`, `refund_events` directly from Flutter | Move these changes into backend endpoints or `security definer` functions, as `atomic-checkout.md` intends |
-| 3 | `demo_pay_cart`, `refunds`, `refund_events`, `reports`, `report_attachments` and `bookings.confirmation_email_sent_at` exist only in Supabase, not in `database/` | Export their SQL into `database/` files |
+| 3 | `demo_pay_cart`, `refunds`, `refund_events`, `bookings.confirmation_email_sent_at` and the table definitions of `reports` and `report_attachments` exist only in Supabase, not in `database/` | Export their SQL into `database/` files |
 | 4 | Flutter shows instants with `toLocal()`, i.e. in the **device's** time zone | Convert to UTC+8 explicitly in one shared formatter |
 | 5 | `payments.payment_method` is always `fpx` for Billplz | Read the real method from Billplz transactions |
 | 6 | `bookings.facility_name`, `booking_date`, `start_time` duplicate data that lives in `booking_items → time_slots` (used by admin closures) | Use items/slots only, then drop the columns |

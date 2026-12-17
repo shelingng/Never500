@@ -62,9 +62,14 @@ class RecoveryFake extends CheckoutFake {
   }
 
   @override
-  Future<String> createBillplzPayment(String bookingId) async {
+  Future<Map<String, dynamic>> createHitpayPayment(String bookingId) async {
     resumedIds.add(bookingId);
-    return 'https://www.billplz-sandbox.com/bills/test';
+    return {
+      'paymentUrl':
+          'https://checkout.sandbox.hit-pay.com/payment-request/test/checkout',
+      'bookingStatus': 'pending_payment',
+      'currency': 'MYR',
+    };
   }
 }
 
@@ -141,7 +146,7 @@ void main() {
     await tapText(tester, 'Resume payment');
     expect(fake.resumedIds, ['existing-order']);
     expect(fake.keys, isEmpty);
-    expect(find.text('Open Billplz payment page'), findsOneWidget);
+    expect(find.text('Proceed to Payment'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -192,7 +197,11 @@ void main() {
       await showCheckout(tester, fake);
       fake.saved = savedOrder(status: 'confirmed');
       await tapText(tester, 'Resume payment');
-      expect(find.text('Payment received. See you on court!'), findsOneWidget);
+      expect(find.text('Booking confirmed!'), findsOneWidget);
+      expect(
+        find.textContaining('Sandbox test payment received'),
+        findsOneWidget,
+      );
       expect(fake.resumedIds, isEmpty);
       expect(fake.keys, isEmpty);
     },

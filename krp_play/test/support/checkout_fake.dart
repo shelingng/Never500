@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:krp_play/models/booking.dart';
+import 'package:krp_play/models/checkout_recovery.dart';
 import 'package:krp_play/screens/facilities_screen.dart';
 import 'package:krp_play/services/booking_service.dart';
 
@@ -48,10 +49,9 @@ class CheckoutFake extends BookingService {
   }
 
   @override
-  Future<Map<String, dynamic>> demoPayCart(
+  Future<Map<String, dynamic>> reserveCart(
     List<Booking> cart, {
     required String requestId,
-    required String method,
   }) async {
     keys.add(requestId);
     submitted = List<Booking>.from(cart);
@@ -79,13 +79,45 @@ class CheckoutFake extends BookingService {
             0,
             (sum, item) => sum + (item.totalPrice as num),
           ),
-          'status': 'confirmed',
-          'is_demo': true,
+          'status': 'pending_payment',
           'payment_deadline': DateTime.now()
               .add(const Duration(minutes: 10))
               .toIso8601String(),
         });
   }
+
+  bool confirmImmediately = false;
+
+  @override
+  Future<CheckoutRecovery?> getCheckoutForRecovery({String? bookingId}) async =>
+      null;
+
+  @override
+  Future<Map<String, dynamic>> createHitpayPayment(String bookingId) async {
+    if (confirmImmediately) {
+      return {
+        'paymentUrl': null,
+        'paymentRequestId': 'sandbox-request',
+        'bookingStatus': 'confirmed',
+        'currency': 'MYR',
+      };
+    }
+    return {
+      'paymentUrl':
+          'https://securecheckout.sandbox.hit-pay.com/payment-request/test/checkout',
+      'paymentRequestId': 'sandbox-request',
+      'bookingStatus': 'pending_payment',
+      'currency': 'MYR',
+    };
+  }
+}
+
+Future<void> closeCheckout(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  // Disposing the facilities screen unsubscribes its realtime channel. The
+  // test client waits, then schedules one more short disconnect timer.
+  await tester.pump(const Duration(seconds: 51));
+  await tester.pump(const Duration(seconds: 7));
 }
 
 Future<void> tapText(WidgetTester tester, String text) async {
@@ -122,7 +154,6 @@ Future<void> openPayment(
   }
   await tapText(tester, 'View order');
   await tapText(tester, addDart ? 'Pay RM9.00' : 'Pay RM6.00');
-  await tapText(tester, 'E-Wallet');
   expect(
     fake.keys,
     isEmpty,

@@ -66,9 +66,13 @@ class PayFake extends HistoryFake {
   bool get usesRealPayment => true;
 
   @override
-  Future<String> createBillplzPayment(String bookingId) {
+  Future<Map<String, dynamic>> createHitpayPayment(String bookingId) async {
     paidIds.add(bookingId);
-    return payment(bookingId);
+    return {
+      'paymentUrl': await payment(bookingId),
+      'bookingStatus': 'pending_payment',
+      'currency': 'MYR',
+    };
   }
 }
 
@@ -318,10 +322,13 @@ void main() {
       return opened;
     }
 
-    testWidgets('opens the Billplz page for the held booking', (tester) async {
+    testWidgets('opens the HitPay sandbox page for the held booking', (
+      tester,
+    ) async {
       final fake = PayFake(
         () => [order(pending)],
-        (_) async => 'https://www.billplz-sandbox.com/bills/abc',
+        (_) async =>
+            'https://checkout.sandbox.hit-pay.com/payment-request/abc',
       );
       final opened = await pumpPay(tester, fake);
 
@@ -330,7 +337,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fake.paidIds, ['b-pending_payment-2026-11-25']);
-      expect(opened, [Uri.parse('https://www.billplz-sandbox.com/bills/abc')]);
+      expect(opened, [
+        Uri.parse('https://checkout.sandbox.hit-pay.com/payment-request/abc'),
+      ]);
       expect(find.textContaining('Payment page opened'), findsOneWidget);
     });
 
@@ -367,14 +376,13 @@ void main() {
       expect(fake.calls, 2);
     });
 
-    testWidgets('no pay button without the payment backend', (tester) async {
+    testWidgets('pay stays available without the Express backend', (
+      tester,
+    ) async {
       final fake = HistoryFake(() => [order(pending)]);
       await pumpPay(tester, fake);
-      expect(find.byKey(payKey), findsNothing);
-      expect(
-        find.textContaining('Online payment is not set up'),
-        findsOneWidget,
-      );
+      expect(find.byKey(payKey), findsOneWidget);
+      expect(find.textContaining('SANDBOX / TEST PAYMENT'), findsOneWidget);
     });
 
     testWidgets('paid bookings have no pay button', (tester) async {
