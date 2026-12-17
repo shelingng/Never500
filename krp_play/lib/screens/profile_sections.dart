@@ -39,6 +39,7 @@ class _LocalReport {
 
 abstract class _ProfileSectionsState extends State<ProfileScreen> {
   bool _showReport = false;
+  bool _orderListOpen = false;
   String _reportCategory = 'Booking Issue';
   String? _bookingId;
   List<BookingOrder> _orders = []; // one per booking, newest first
@@ -383,55 +384,50 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String?>(
-            key: ValueKey('booking-${orders.length}-$bookingValue'),
-            initialValue: bookingValue,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Related booking (optional)',
-              border: OutlineInputBorder(),
+          ListTile(
+            key: const ValueKey('report-order-toggle'),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: const BorderSide(color: Color(0xff87958e)),
             ),
-            selectedItemBuilder: (_) => [
-              const Text('None'),
-              for (final order in orders)
-                Text(
-                  '${order.shortReference} · ${_orderSummary(order)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-            ],
-            items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('None')),
-              for (final order in orders)
-                DropdownMenuItem<String?>(
-                  value: order.id,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        order.shortReference,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        _orderSummary(order),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, color: _muted),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-            onChanged: orders.isEmpty
-                ? null
-                : (value) => setState(() => _bookingId = value),
+            title: const Text('Related booking (optional)'),
+            subtitle: Text(
+              bookingValue == null
+                  ? 'None'
+                  : orders.where((o) => o.id == bookingValue)
+                      .map((o) => '${o.shortReference} · ${_orderSummary(o)}')
+                      .firstWhere((_) => true, orElse: () => 'None'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Icon(_orderListOpen ? Icons.expand_less : Icons.expand_more),
+            onTap: orders.isEmpty || _isSubmittingReport ? null : () {
+              FocusScope.of(context).unfocus();
+              setState(() => _orderListOpen = !_orderListOpen);
+            },
           ),
+          if (_orderListOpen && orders.isNotEmpty) ...[
+            ListTile(
+              title: const Text('No linked booking'),
+              onTap: () => setState(() {
+                _bookingId = null;
+                _orderListOpen = false;
+              }),
+            ),
+            for (final order in orders)
+              ListTile(
+                key: ValueKey('report-order-${order.id}'),
+                selected: order.id == bookingValue,
+                title: Text(order.shortReference),
+                subtitle: Text(_orderSummary(order), maxLines: 2,
+                  overflow: TextOverflow.ellipsis),
+                trailing: order.id == bookingValue ? const Icon(Icons.check) : null,
+                onTap: _isSubmittingReport ? null : () => setState(() {
+                  _bookingId = order.id;
+                  _orderListOpen = false;
+                }),
+              ),
+          ],
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
@@ -720,9 +716,11 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
             .toList(),
       );
 
+      if (!mounted) return;
       _message('Report submitted successfully!');
 
       await _fetchLiveReports();
+      if (!mounted) return;
 
       setState(() {
         _reportTitle.clear();
@@ -730,10 +728,11 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         _draftPhotos.clear();
         _bookingId = null;
         _reportCategory = _ProfileSectionsState._categories.first;
+        _orderListOpen = false;
         _showReport = false;
       });
     } catch (e) {
-      _message('Error submitting report: $e');
+      if (mounted) _message('Error submitting report: $e');
     } finally {
       if (mounted) setState(() => _isSubmittingReport = false);
     }
