@@ -12,10 +12,24 @@ class AdminBookingsTab extends StatefulWidget {
   const AdminBookingsTab({super.key, this.source, this.initialSearch = ''});
 
   @override
-  State<AdminBookingsTab> createState() => _AdminBookingsTabState();
+  State<AdminBookingsTab> createState() => AdminBookingsTabState();
 }
 
-class _AdminBookingsTabState extends State<AdminBookingsTab> {
+class AdminBookingsTabState extends State<AdminBookingsTab> {
+  Future<void> openAlert(String id) async {
+    await _fetchBookings();
+    if (!mounted) return;
+    for (final row in _bookings) {
+      if (row['id'].toString() == id) {
+        _showDetails(row);
+        return;
+      }
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Record unavailable. Refresh and try again.')),
+    );
+  }
+
   static const _green = Color(0xFF173F32);
   late final AdminReservationsSource _source =
       widget.source ?? SupabaseAdminReservationsSource();

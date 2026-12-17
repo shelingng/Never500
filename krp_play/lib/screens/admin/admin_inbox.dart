@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../firebase_options.dart';
+
+typedef Alert = Map<String,dynamic>;
+
+class AdminInbox extends StatefulWidget {
+  final void Function(String,String) open;
+  final bool preview;
+  const AdminInbox({super.key, required this.open, this.preview=false});
+  @override
+  AdminInboxState createState()=>AdminInboxState();
+}
+
+class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
+  final rows=ValueNotifier<List<Alert>>([]);
+  final status=ValueNotifier<String>('');
+  final push=ValueNotifier<String>('Enable push');
+  final subs=<StreamSubscription<dynamic>>[];
+  SupabaseClient get db=>Supabase.instance.client;
+  String? uid,token;
+  Timer? timer;
+  RealtimeChannel? channel;
+  bool signingOut=false;
+  bool ready=false,loading=false,again=false,disposed=false;
+  StreamSubscription<String>? refresh;
+  // Firebase Web Push public key. Override for a different deployment.
+  static const vapid = String.fromEnvironment(
+    'KRP_VAPID',
+    defaultValue: 'BPJIdl7j0vVBsn1uaDbtTa1xDSdOfrK4B4ZvoZoWBRD4RsLUHn7JvgMlKx1aDj706E6DQHMKaMvgXEXgt0vqrbc',
+  );
+  bool get active=>!disposed && !signingOut && (widget.preview || (uid!=null && db.auth.currentUser?.id==uid));
+
+  @override
+  void initState(){
+    super.initState();
+    if(widget.preview){
+      simulate('booking');
+      simulate('report');
+      ready=true;
+      return;
+    }
+    WidgetsBinding.instance.addObserver(this);
+    uid=db.auth.currentUser?.id;
+    if(uid==null) return;
+    channel=db.channel('admin19-$uid').onPostgresChanges(
+      event:PostgresChangeEvent.all,schema:'public',table:'admin19_alerts',
+      filter:PostgresChangeFilter(type:PostgresChangeFilterType.eq,column:'recipient',value:uid!),
+      callback:(_)=>load(),
+    ).subscribe((state,error){
+      if(state==RealtimeSubscribeStatus.subscribed) load();
+    });
+    timer=Timer.periodic(const Duration(seconds:45),(_)=>load());
+    load();
+    prepare();
+  }
+
+  Future<void> prepare() async {
+    try{
+      if(Firebase.apps.isEmpty){
+        await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
+      }
+      if(!active)return;
+      subs.add(FirebaseMessaging.onMessage.listen((m){if(m.data.containsKey('admin19'))load();}));
+      subs.add(FirebaseMessaging.onMessageOpenedApp.listen((m)=>handle(m)));
+      final m=await FirebaseMessaging.instance.getInitialMessage();
+      if(active && m!=null)handle(m);
+      if(!active)return;
+      final permission=await FirebaseMessaging.instance.getNotificationSettings();
+      if(active && permission.authorizationStatus==AuthorizationStatus.authorized){
+        await enablePush(ask:false);
+      }
+    } catch(_){if(active)push.value='Push unavailable';}
+  }
+
+  Future<void> handle(RemoteMessage m)async{
+    final id=m.data['admin19'];
+    if(!active || id==null)return;
+    try{
+      final row=await db.from('admin19_alerts').select().eq('recipient',uid!).eq('id',id).maybeSingle();
+      if(active && row!=null)open(row);
+    }catch(_){if(active)load();}
+  }
+
+  Future<void> saveToken(String t) async{
+    if(!active)return;
+    final old=token;
+    await db.rpc('admin19_device',params:{'t':t,'enabled':true});
+    if(!active)return;
+    token=t;
+    if(old!=null && old!=t)await db.rpc('admin19_device',params:{'t':old,'enabled':false});
+  }
+
+  Future<void> enablePush({bool ask=true}) async{
+    if(!active || widget.preview)return;
+    if(kIsWeb && vapid.isEmpty){push.value='VAPID key missing';return;}
+    try{
+      final f=FirebaseMessaging.instance;
+      if(ask){
+        final p=await f.requestPermission();
+        if(!active)return;
+        if(p.authorizationStatus!=AuthorizationStatus.authorized){push.value='Check permissions';return;}
+      }
+      final t=await f.getToken(vapidKey:kIsWeb?vapid:null);
+      if(t==null)throw StateError('Token unavailable');
+      await saveToken(t);
+      await refresh?.cancel();
+      if(!active)return;
+      refresh=f.onTokenRefresh.listen((t)async{
+        try{await saveToken(t);}catch(_){if(active)push.value='Retry push';}
+      });
+      push.value='Push enabled';
+    }catch(_){if(active)push.value='Retry push';}
+  }
+
+  Future<void> disablePush()async{
+    signingOut=true;
+    await refresh?.cancel();
+    final t=token;
+    token=null;
+    if(t==null)return;
+    try{await db.rpc('admin19_device',params:{'t':t,'enabled':false}).timeout(const Duration(seconds:3));}catch(_){}
+    try{await FirebaseMessaging.instance.deleteToken().timeout(const Duration(seconds:3));}catch(_){}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)load();
+  }
+
+  Future<void> load()async{
+    if(!active || widget.preview)return;
+    if(loading){again=true;return;}
+    loading=true;
+    try{
+      final next=<Alert>[];
+      for(int i=0;;i+=200){
+        final page=await db.from('admin19_alerts').select().eq('recipient',uid!)
+          .order('created_at',ascending:false).order('id').range(i,i+199);
+        if(!active)return;
+        next.addAll(page);
+        if(page.length<200)break;
+      }
+      final old=rows.value.map((r)=>r['id']).toSet();
+      final unique={for(final r in next) r['id']:r}.values.toList();
+      final fresh=unique.where((r)=>!old.contains(r['id'])&&r['is_read']==false);
+      if(ready && fresh.isNotEmpty)popup(fresh.first);
+      rows.value=unique;
+      status.value='';
+      ready=true;
+    }catch(_){if(active)status.value='Cannot refresh. Check your connection or inbox setup.';}
+    finally{loading=false;if(again){again=false;load();}}
+  }
+
+  String title(Alert r)=>r['kind']=='report'?'New student report':'Booking confirmed';
+  void popup(Alert row){
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(title(row)),
+      action:SnackBarAction(label:'View',onPressed:(){if(active)open(row);})));
+  }
+
+  void simulate(String kind){
+    if(!widget.preview)return;
+    final now=DateTime.now();
+    final row=<String,dynamic>{'id':now.microsecondsSinceEpoch.toString()+kind,'kind':kind,
+      'source_id':'DEMO-01','created_at':now.toIso8601String(),'is_read':false};
+    rows.value=[row,...rows.value];
+    if(ready)popup(row);
+  }
+
+  Future<void> mark([Alert? row])async{
+    if(!active)return;
+    if(widget.preview){
+      rows.value=[for(final r in rows.value) if(row==null||row['id']==r['id']) {...r,'is_read':true} else r];
+      return;
+    }
+    try{
+      final q=db.from('admin19_alerts').update({'is_read':true}).eq('recipient',uid!).eq('is_read',false);
+      if(row==null){await q;}else{await q.eq('id',row['id']);}
+      await load();
+    }catch(_){if(active)status.value='Could not save. Try again.';}
+  }
+
+  void open(Alert row){
+    mark(row);
+    widget.open(row['kind'] as String,row['source_id'] as String);
+  }
+
+  void sheet(){
+    showModalBottomSheet<void>(context:context,isScrollControlled:true,useSafeArea:true,
+      showDragHandle:true,builder:(ctx)=>SafeArea(child:FractionallySizedBox(heightFactor:.78,
+      child:AnimatedBuilder(animation:Listenable.merge([rows,status,push]),builder:(_,child){
+        final list=rows.value;
+        return Column(children:[
+          ListTile(title:Text(widget.preview?'Preview · Notifications':'Notifications',
+            style:const TextStyle(fontWeight:FontWeight.bold,fontSize:21)),
+            trailing:IconButton(icon:const Icon(Icons.close),onPressed:()=>Navigator.pop(ctx))),
+          Wrap(children:[
+            if(!widget.preview)TextButton.icon(onPressed:()=>enablePush(),icon:const Icon(Icons.notifications_active_outlined),label:Text(push.value)),
+            TextButton(onPressed:list.any((r)=>r['is_read']==false)?()=>mark():null,child:const Text('Mark all as read')),
+          ]),
+          if(status.value.isNotEmpty)TextButton(onPressed:load,child:Text('${status.value} Retry')),
+          Expanded(child:RefreshIndicator(onRefresh:load,child:ListView.builder(
+            physics:const AlwaysScrollableScrollPhysics(),itemCount:list.isEmpty?1:list.length,
+            itemBuilder:(_,i){
+              if(list.isEmpty)return const Center(child:Padding(padding:EdgeInsets.all(32),child:Text('No notifications yet')));
+              final r=list[i];
+              final unread=r['is_read']==false;
+              final report=r['kind']=='report';
+              final date=DateTime.parse(r['created_at'] as String).toLocal();
+              return ListTile(tileColor:unread?const Color(0xffeff8e2):null,
+                leading:CircleAvatar(backgroundColor:const Color(0xff173f32),
+                  child:Icon(report?Icons.flag_outlined:Icons.event_available,color:const Color(0xffd2f865))),
+                title:Text(title(r),style:TextStyle(fontWeight:unread?FontWeight.w700:FontWeight.w400)),
+                subtitle:Text('${date.toString().substring(0,16)} · ${r["source_id"].toString().split("-").first}'),
+                trailing:unread?IconButton(tooltip:'Mark as read',icon:const Icon(Icons.mark_email_read_outlined),
+                  onPressed:()=>mark(r)):const Icon(Icons.chevron_right),
+                onTap:(){Navigator.pop(ctx);open(r);});
+            }))),
+        ]);
+      }))));
+  }
+
+  @override
+  Widget build(BuildContext context)=>ValueListenableBuilder<List<Alert>>(valueListenable:rows,builder:(_,list,child){
+    final count=list.where((r)=>r['is_read']==false).length;
+    return IconButton(tooltip:'Notifications ($count unread)',onPressed:sheet,
+      icon:Badge(isLabelVisible:count>0,label:Text(count>99?'99+':'$count'),child:const Icon(Icons.notifications_none)));
+  });
+
+  @override
+  void dispose(){
+    disposed=true;
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    for(final s in subs){s.cancel();}
+    refresh?.cancel();
+    if(channel!=null)db.removeChannel(channel!);
+    rows.dispose();status.dispose();push.dispose();
+    super.dispose();
+  }
+}

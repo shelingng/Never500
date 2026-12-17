@@ -1,3 +1,4 @@
+import 'admin_inbox.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_overview_tab.dart';
@@ -22,6 +23,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   static const _muted = Color(0xFFA6BBB1);
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  final _inbox = GlobalKey<AdminInboxState>();
+  final _reports = GlobalKey<AdminReportsTabState>();
+  final _reservations = GlobalKey<AdminBookingsTabState>();
 
   int _currentIndex = 0;
 
@@ -56,8 +61,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         onViewRefunds: (_) => _selectPage(4),
       ),
       AdminSlotsTab(onNavigateToRefunds: () => _selectPage(4)),
-      const AdminBookingsTab(),
-      const AdminReportsTab(),
+      AdminBookingsTab(key: _reservations),
+      AdminReportsTab(key: _reports),
       const AdminRefundsTab(),
       const AdminProfileTab(),
     ];
@@ -114,7 +119,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     _scaffoldKey.currentState?.closeDrawer();
   }
 
-  void _signOut() {
+  Future<void> _signOut() async {
+    await _inbox.currentState?.disablePush();
+    if (!mounted) return;
     _scaffoldKey.currentState?.closeDrawer();
     widget.onLogout();
   }
@@ -275,9 +282,21 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         actions: [
+          AdminInbox(
+            key: _inbox,
+            open: (kind, id) {
+              if (kind == 'report') {
+                _selectPage(3);
+                _reports.currentState?.openAlert(id);
+              } else {
+                _selectPage(2);
+                _reservations.currentState?.openAlert(id);
+              }
+            },
+          ),
           IconButton(
             tooltip: 'Admin shortcuts',
-            icon: const Icon(Icons.notifications_none, color: Colors.black87),
+            icon: const Icon(Icons.apps_outlined, color: Colors.black87),
             onPressed: _showAdminShortcuts,
           ),
           IconButton(
