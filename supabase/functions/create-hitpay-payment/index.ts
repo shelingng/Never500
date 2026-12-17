@@ -8,6 +8,7 @@ import {
   hitpayRequest,
   isRecord,
   logHitPayCheck,
+  paymentRedirectUrl,
   toCents,
 } from "../_shared/hitpay.ts";
 import { bookingStatusFor, settleHitPayRequest } from "../_shared/settle.ts";
@@ -29,9 +30,11 @@ Deno.serve(async (req) => {
   if (user instanceof Response) return user;
 
   let bookingId = "";
+  let returnOrigin: unknown = null;
   try {
     const body = await req.json();
     bookingId = isRecord(body) && typeof body.bookingId === "string" ? body.bookingId : "";
+    returnOrigin = isRecord(body) ? body.returnOrigin : null;
   } catch {
     return json(400, { error: "Missing booking." });
   }
@@ -101,7 +104,15 @@ Deno.serve(async (req) => {
     if (action !== "create") {
       return json(409, { error: "This booking already has a HitPay checkout." });
     }
-    return await createRemoteCheckout(supabase, user, claim, amountCents, reference);
+    return await createRemoteCheckout(
+      supabase,
+      user,
+      claim,
+      amountCents,
+      reference,
+      bookingId,
+      returnOrigin,
+    );
   } catch (error) {
     return await handleHitPayError(error);
   }
@@ -113,6 +124,8 @@ async function createRemoteCheckout(
   claim: Claim,
   amountCents: bigint,
   reference: string,
+  bookingId: string,
+  returnOrigin: unknown,
 ): Promise<Response> {
   const deadline = String(claim.payment_deadline ?? "");
   const expiry = expiresAfter(deadline);
@@ -126,7 +139,6 @@ async function createRemoteCheckout(
     .select("full_name")
     .eq("id", user.id)
     .maybeSingle();
-  const redirect = Deno.env.get("HITPAY_REDIRECT_URL")?.trim();
   const payload: Record<string, unknown> = {
     amount: Number(amountCents) / 100,
     currency: "MYR",
@@ -141,7 +153,12 @@ async function createRemoteCheckout(
   if (typeof profile?.full_name === "string" && profile.full_name.trim()) {
     payload.name = profile.full_name.trim().slice(0, 255);
   }
-  if (redirect && redirect.startsWith("https://")) payload.redirect_url = redirect;
+  const redirect = paymentRedirectUrl({
+    bookingId,
+    returnOrigin,
+    configured: Deno.env.get("HITPAY_REDIRECT_URL"),
+  });
+  if (redirect) payload.redirect_url = redirect;
 
   let created: Record<string, unknown>;
   try {

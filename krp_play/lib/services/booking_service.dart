@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../platform/app_url.dart';
 
 import '../models/booking.dart';
 import '../models/booking_order.dart';
@@ -264,8 +267,20 @@ class BookingService {
     return sandboxCheckoutHosts.contains(uri.host);
   }
 
+  /// HitPay sends `redirect_url` through the tab that opened checkout.
+  /// Web keeps that tab. Mobile keeps the external browser.
+  static bool get opensCheckoutInCurrentTab => kIsWeb;
+
+  static String sandboxCheckoutWindowName({bool? web}) =>
+      (web ?? kIsWeb) ? '_self' : '_blank';
+
   Future<Map<String, dynamic>> createHitpayPayment(String bookingId) {
-    return _invokeHitpay('create-hitpay-payment', bookingId);
+    final origin = kIsWeb ? currentAppUri().origin : '';
+    return _invokeHitpay(
+      'create-hitpay-payment',
+      bookingId,
+      extra: origin.isEmpty ? const {} : {'returnOrigin': origin},
+    );
   }
 
   Future<Map<String, dynamic>> getHitpayPaymentStatus(String bookingId) {
@@ -274,15 +289,16 @@ class BookingService {
 
   Future<Map<String, dynamic>> _invokeHitpay(
     String functionName,
-    String bookingId,
-  ) async {
+    String bookingId, {
+    Map<String, String> extra = const {},
+  }) async {
     if (_supabase.auth.currentSession == null) {
       throw const PaymentException('Sign in to pay.');
     }
     try {
       final response = await _supabase.functions.invoke(
         functionName,
-        body: {'bookingId': bookingId},
+        body: {'bookingId': bookingId, ...extra},
       );
       final data = response.data;
       if (data is! Map) {

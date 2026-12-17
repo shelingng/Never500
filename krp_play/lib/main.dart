@@ -1,13 +1,27 @@
 import 'package:flutter/material.dart';
+import 'models/payment_result.dart';
 import 'models/student_category.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'platform/app_url.dart';
 import 'screens/login_screen.dart';
 import 'screens/facility_info_screen.dart';
+import 'screens/payment_result_screen.dart';
 import 'screens/admin/admin_dashboard.dart';
 import 'services/auth_service.dart';
+import 'services/payment_return_store.dart';
+
+/// Booking id read from the browser address before Flutter's navigator runs.
+/// The navigator rewrites an unknown path to `/`, so this has to be captured first.
+String? launchPaymentBookingId;
 
 main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  configureAppUrl();
+  final returned = paymentReturnBookingId(currentAppUri());
+  if (returned != null) {
+    launchPaymentBookingId = returned;
+    await PaymentReturnStore.instance.remember(returned);
+  }
 
   // Replace with your actual Supabase URL and Anon Key
   await Supabase.initialize(
@@ -34,9 +48,20 @@ class KrpPlayApp extends StatelessWidget {
           secondary: const Color(0xFFD2F865),
         ),
       ),
-      home: const AuthWrapper(),
+      onGenerateRoute: _appRoute,
+      onGenerateInitialRoutes: (initialRoute) {
+        return [_appRoute(RouteSettings(name: initialRoute))!];
+      },
     );
   }
+}
+
+Route<dynamic>? _appRoute(RouteSettings settings) {
+  final name = settings.name ?? Navigator.defaultRouteName;
+  return MaterialPageRoute<void>(
+    settings: RouteSettings(name: name),
+    builder: (_) => const AuthWrapper(),
+  );
 }
 
 class AuthWrapper extends StatefulWidget {
@@ -49,6 +74,18 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> {
   String? _profileUserId;
   Future<dynamic>? _profileFuture;
+  bool _paymentReturnHandled = false;
+
+  String? get _paymentReturnBookingId {
+    if (_paymentReturnHandled) return null;
+    final routeName = ModalRoute.of(context)?.settings.name;
+    final fromRoute = routeName == null
+        ? null
+        : paymentReturnBookingId(Uri.parse(routeName));
+    return launchPaymentBookingId ??
+        fromRoute ??
+        paymentReturnBookingId(currentAppUri());
+  }
 
   Future<dynamic> _profileFor(String userId) {
     if (_profileUserId != userId || _profileFuture == null) {
@@ -115,6 +152,19 @@ class _AuthWrapperState extends State<AuthWrapper> {
             // Route based on role from public.profiles
             if (profile['role'] == 'admin') {
               return AdminHomeScreen(onLogout: () => AuthService().signOut());
+            }
+            final returnedBooking = _paymentReturnBookingId;
+            if (returnedBooking != null) {
+              return PaymentResultScreen(
+                bookingId: returnedBooking,
+                email: profile['email']?.toString() ?? '',
+                onHome: () {
+                  launchPaymentBookingId = null;
+                  PaymentReturnStore.instance.clear();
+                  clearPaymentReturnUrl();
+                  setState(() => _paymentReturnHandled = true);
+                },
+              );
             } else {
               return FacilityInfoScreen(
                 key: ValueKey(session.user.id),

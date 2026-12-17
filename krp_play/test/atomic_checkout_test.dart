@@ -46,7 +46,7 @@ void main() {
     await tapText(tester, 'Pay Now');
     expect(fake.keys, hasLength(1));
     expect(find.text('SANDBOX / TEST PAYMENT'), findsWidgets);
-    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Proceed to Payment'), findsOneWidget);
     expect(find.text('Booking confirmed!'), findsNothing);
     expect(find.text('Demo payment only. No money was charged.'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -99,7 +99,7 @@ void main() {
     await tapText(tester, 'Pay Now');
     expect(fake.keys, hasLength(2));
     expect(fake.keys[0], fake.keys[1]);
-    expect(find.text('Open HitPay sandbox checkout'), findsOneWidget);
+    expect(find.text('Proceed to Payment'), findsOneWidget);
     expect(find.text('Booking confirmed!'), findsNothing);
   });
 

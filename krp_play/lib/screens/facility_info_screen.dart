@@ -6,6 +6,7 @@ import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
@@ -597,6 +598,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                 ListView(
                   padding: const EdgeInsets.only(bottom: 24),
                   children: [
+                    PaymentReceiptBanner(email: widget.email),
                     _buildFacilityPhotos(),
                     const SizedBox(height: 16),
 
