@@ -13,10 +13,24 @@ class AdminReportsTab extends StatefulWidget {
   const AdminReportsTab({super.key, this.source});
 
   @override
-  State<AdminReportsTab> createState() => _AdminReportsTabState();
+  State<AdminReportsTab> createState() => AdminReportsTabState();
 }
 
-class _AdminReportsTabState extends State<AdminReportsTab> {
+class AdminReportsTabState extends State<AdminReportsTab> {
+  Future<void> openAlert(String id) async {
+    await _fetchReports();
+    if (!mounted) return;
+    for (final row in _reports) {
+      if (row['id'].toString() == id) {
+        _openReviewDialog(row);
+        return;
+      }
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Record unavailable. Refresh and try again.')),
+    );
+  }
+
   static const _green = Color(0xFF173F32);
   late final AdminReportsSource _source =
       widget.source ?? SupabaseAdminReportsSource();
