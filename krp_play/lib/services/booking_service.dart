@@ -44,84 +44,11 @@ class BookingService {
 
   bool get usesRealPayment => paymentBackendUrl.isNotEmpty;
 
-  // Free ngrok shows a "you are about to visit" page to browsers instead of
-  // forwarding the request; this header skips it. Other servers ignore it.
+  // Only matters when a phone reaches the backend through ngrok. Free ngrok
+  // shows browsers a warning page first; this header skips it.
   static const Map<String, String> _tunnelHeaders = {
     'ngrok-skip-browser-warning': 'true',
   };
-
-  Future<String> createBillplzPayment(String bookingId) async {
-    final session = _supabase.auth.currentSession;
-    if (session == null) throw const PaymentException('Sign in to pay.');
-
-    final base = paymentBackendUrl.replaceFirst(RegExp(r'/+$'), '');
-    final http.Response response;
-    try {
-      response = await http
-          .post(
-            Uri.parse('$base/api/create-payment'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer ${session.accessToken}',
-              ..._tunnelHeaders,
-            },
-            body: jsonEncode({'bookingId': bookingId}),
-          )
-          .timeout(const Duration(seconds: 30));
-    } catch (_) {
-      throw const PaymentException(
-        'Could not reach the payment server. Check that the backend and tunnel are running.',
-      );
-    }
-
-    JsonMap body = {};
-    try {
-      body = JsonMap.from(jsonDecode(response.body) as Map);
-    } catch (_) {}
-
-    if (response.statusCode != 200 || body['paymentUrl'] == null) {
-      throw PaymentException(
-        body['error']?.toString() ??
-            'Payment server error (${response.statusCode}).',
-      );
-    }
-    return body['paymentUrl'].toString();
-  }
-
-  Future<JsonMap> getPaymentStatus(String bookingId) async {
-    final session = _supabase.auth.currentSession;
-    if (session == null) throw const PaymentException('Sign in to pay.');
-
-    final base = paymentBackendUrl.replaceFirst(RegExp(r'/+$'), '');
-    final http.Response response;
-    try {
-      response = await http
-          .get(
-            Uri.parse('$base/api/payment-status/$bookingId'),
-            headers: {
-              'Authorization': 'Bearer ${session.accessToken}',
-              ..._tunnelHeaders,
-            },
-          )
-          .timeout(const Duration(seconds: 30));
-    } catch (_) {
-      throw const PaymentException(
-        'Could not reach the payment server. Check that the backend is running.',
-      );
-    }
-
-    JsonMap body = {};
-    try {
-      body = JsonMap.from(jsonDecode(response.body) as Map);
-    } catch (_) {}
-    if (response.statusCode != 200) {
-      throw PaymentException(
-        body['error']?.toString() ??
-            'Payment server error (${response.statusCode}).',
-      );
-    }
-    return body;
-  }
 
   Future<bool> cancelPendingBooking(String bookingId) async {
     final session = _supabase.auth.currentSession;

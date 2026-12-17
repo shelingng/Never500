@@ -60,7 +60,7 @@ The application will support both mobile devices and web browsers, improving acc
 | Frontend | Flutter |
 | Backend | Node.js and Express (payment backend) |
 | Database | Supabase (PostgreSQL) |
-| Payment Gateway | Billplz (sandbox) |
+| Payment Gateway | HitPay (sandbox) |
 | Development Period | 2–3 Months |
 
 ---
@@ -255,14 +255,15 @@ Website: https://flutter.dev/
 
 ### Backend — Node.js and Express
 
-A small Node.js and Express server (`krp_play/backend`) handles everything that needs secret keys, so the Flutter app never sees them.
+Supabase Edge Functions (`supabase/functions`) handle HitPay payments, and a small Node.js and Express server (`krp_play/backend`) handles cancelling and background work. Secret keys stay there, so the Flutter app never sees them.
 
 Responsibilities:
 
-- Create Billplz bills from the booking amount stored in the database.
-- Verify signed Billplz payment callbacks.
+- Create HitPay checkouts from the booking amount stored in the database.
+- Verify signed HitPay webhooks.
 - Confirm paid bookings.
-- Run a background job that expires unpaid holds and handles missed or late payments.
+- Run a background job that expires unpaid holds and recovers missed payments.
+- Email booking confirmations.
 
 Websites:
 
@@ -286,11 +287,11 @@ Websites:
 - https://supabase.com/
 - https://www.postgresql.org/
 
-### Payment Gateway — Billplz
+### Payment Gateway — HitPay
 
-Billplz is used for online payment (FPX). Development and testing use the Billplz sandbox, which does not take real money.
+HitPay is used for online payment. Development and testing use the HitPay sandbox with test cards, which does not take real money.
 
-Website: https://www.billplz.com/
+Website: https://hitpayapp.com/
 
 ### Version Control — Git and GitHub
 
@@ -313,15 +314,16 @@ The system follows a client-server architecture. The full reference (schema, API
                  mobile and web
                    |            |
    Supabase Auth,  |            |  HTTPS + user token
-   reads, RPCs     |            |  (create payment, status)
-                   v            v
-     SUPABASE (POSTGRESQL)  <--  PAYMENT BACKEND
+   reads, RPCs,    |            |  (cancel booking)
+   pay             v            v
+     SUPABASE (POSTGRESQL)  <--  BOOKING BACKEND
      auth, RLS, bookings,        Node.js + Express
-     payments, refunds           (krp_play/backend)
-                                    |        ^
-                     create / read  |        |  signed callback
-                     bills          v        |  (via ngrok)
-                                 BILLPLZ (sandbox)
+     payments, refunds,          (krp_play/backend)
+     Edge Functions                   |
+            |     ^                   |
+   create / |     | signed            | check / close
+   read     v     | webhook           v
+               HITPAY (sandbox)
 ```
 
 **Trust rule:** money, price, student category, role and payment success are decided by the database or the backend, never by the app.
@@ -361,7 +363,7 @@ The database is hosted on Supabase. The main tables are listed below; see [docs/
 | `time_slots` | Bookable sessions for each facility |
 | `bookings` | Reservation records |
 | `booking_items` | Individual sessions in a booking |
-| `payments` | Payment attempts and Billplz references |
+| `payments` | Payment attempts and HitPay references |
 | `refunds` / `refund_events` | Refund requests and their history |
 | `reports` | Student reports (facility, payment or booking issues) |
 
@@ -386,8 +388,9 @@ Schema changes are SQL files in [database/](database/), run by hand in **Supabas
 | Order | File | Purpose |
 |---|---|---|
 | 1 | `database/atomic_checkout.sql` | All-or-nothing cart reservation (`reserve_cart`) |
-| 2 | `database/confirm_payment.sql` | Payment confirmation, expiry and late payments |
-| 3 | `database/student_category.sql` | Standard `krp` / `non_krp` student category values |
+| 2 | `database/hitpay_payment.sql` | HitPay payment confirmation and late payments (run once) |
+| 3 | `database/confirm_payment.sql` | Releases expired holds and removes the old Billplz functions |
+| 4 | `database/student_category.sql` | Standard `krp` / `non_krp` student category values |
 
 ### Database Security
 
@@ -500,6 +503,7 @@ Never500/
 │
 ├── database/                   # SQL files run in the Supabase SQL Editor
 │   ├── atomic_checkout.sql
+│   ├── hitpay_payment.sql
 │   ├── confirm_payment.sql
 │   ├── student_category.sql
 │   └── tests/                  # Checkout tests against a disposable PostgreSQL database
@@ -528,9 +532,9 @@ Never500/
     │
     ├── test/                   # Flutter widget tests
     │
-    ├── backend/                # Node.js + Express payment backend (Billplz)
+    ├── backend/                # Node.js + Express booking backend
     │   ├── app.js
-    │   ├── scripts/fake-callback.js
+    │   ├── hitpay.js
     │   ├── .env.example
     │   └── README.md
     │
@@ -582,7 +586,7 @@ flutter pub get
 
 ### 5. Run the Flutter Application
 
-On Windows, use the helper script. It runs the app in Chrome and points checkout at the payment backend (default `http://localhost:3000`):
+On Windows, use the helper script. It runs the app in Chrome and points cancelling at the booking backend (default `http://localhost:3000`):
 
 ```powershell
 .\run_web.ps1
@@ -620,7 +624,7 @@ Run the SQL files in [database/](database/) in the Supabase SQL Editor, in the o
 
 ### Backend Setup
 
-The payment backend needs a Billplz sandbox account, an ngrok domain and a `.env` file. Follow [krp_play/backend/README.md](krp_play/backend/README.md).
+Payments need a HitPay sandbox account, and the backend needs a `.env` file. Follow [krp_play/backend/README.md](krp_play/backend/README.md).
 
 ---
 
@@ -726,7 +730,7 @@ In Progress:
 - Student sign-in and KRP / Non-KRP student categories.
 - Facility listing and slot availability.
 - All-or-nothing cart checkout ([docs/atomic-checkout.md](docs/atomic-checkout.md)).
-- Billplz sandbox payment, callback verification, expiry and late payments.
+- HitPay sandbox payment, webhook verification, expiry and late payments.
 - Booking history.
 - Administrator dashboard, slot management, reservations, refunds and reports.
 - Automated and manual testing.

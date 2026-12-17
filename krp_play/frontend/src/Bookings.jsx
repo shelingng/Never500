@@ -390,7 +390,7 @@ export function BookingPage() {
             <button type="button" onClick={submitDemoPayment} disabled={!paymentMethod || (paymentMethod === 'fpx' && !bank)} className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#1A3B2B] px-5 text-sm font-bold text-white transition hover:bg-[#28543b] disabled:cursor-not-allowed disabled:opacity-45">
               Pay Now <ArrowRight size={16} />
             </button>
-            <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-[#929c94]"><ShieldCheck size={13} />Secure payment powered by Billplz.</p>
+            <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-[#929c94]"><ShieldCheck size={13} />Secure payment powered by HitPay.</p>
           </section>
           <button type="button" onClick={() => setStep('review')} className="mx-auto flex items-center gap-2 text-xs font-semibold text-[#6f7d73] hover:text-[#1A3B2B]"><ArrowLeft size={14} /> Back to your booking</button>
         </div>

@@ -8,9 +8,9 @@ See the [project README](../README.md) for the overview, setup and team workflow
 |---|---|
 | `lib/` | Flutter source: models, screens (`screens/admin/` for admin), services, widgets |
 | `test/` | Widget tests (`flutter test`) |
-| `backend/` | Node.js + Express payment backend: see [backend/README.md](backend/README.md) |
+| `backend/` | Node.js + Express booking backend and HitPay setup: see [backend/README.md](backend/README.md) |
 | `frontend/` | Early React (Vite) UI prototype |
-| `run_web.ps1` | Runs the app in Chrome against the payment backend |
+| `run_web.ps1` | Runs the app in Chrome against the booking backend |
 
 ## Quick start
 

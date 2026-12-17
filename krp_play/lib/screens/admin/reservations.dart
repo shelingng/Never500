@@ -485,10 +485,12 @@ class _AdminBookingsTabState extends State<AdminBookingsTab> {
                     paymentRows[i]['transaction_reference']?.toString() ??
                         'Not recorded',
                   ),
-                  _detailRow(
-                    'Billplz bill ID',
-                    paymentRows[i]['billplz_id']?.toString() ?? 'Not recorded',
-                  ),
+                  // Only payments made before the move to HitPay have this.
+                  if (paymentRows[i]['billplz_id'] != null)
+                    _detailRow(
+                      'Billplz bill ID (old)',
+                      paymentRows[i]['billplz_id'].toString(),
+                    ),
                   _detailRow(
                     'HitPay request ID',
                     paymentRows[i]['hitpay_payment_request_id']?.toString() ??

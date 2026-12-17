@@ -126,7 +126,7 @@ class OrderSession {
 class OrderPayment {
   final String status; // pending | paid | simulated_success
   final String? method; // fpx | touch_n_go_ewallet
-  final String? gateway; // billplz | prototype_demo
+  final String? gateway; // hitpay | prototype_demo | billplz (old)
   final String? reference;
   final DateTime? paidAt;
   final num amount;

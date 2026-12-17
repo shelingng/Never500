@@ -1,5 +1,5 @@
 // Cancel an unpaid booking without ever releasing the sessions of a paid one.
-// A Billplz callback can confirm the booking while we are cancelling it, so the
+// A HitPay webhook can confirm the booking while we are cancelling it, so the
 // conditional update below decides the winner, not the status read earlier.
 // Returns the booking's real status: 'cancelled' only if its sessions are released.
 async function cancelPendingBooking(supabase, bookingId, userId) {
@@ -29,4 +29,17 @@ async function cancelPendingBooking(supabase, bookingId, userId) {
   if (paymentsError) throw new Error(`Could not cancel payment: ${paymentsError.message}`);
   return 'cancelled';
 }
-module.exports = { cancelPendingBooking };
+
+// Why this booking must not be cancelled, from the hitpay-payment-status reply.
+// null means nothing was paid, so cancelling is safe.
+function cancelBlockReason({ bookingStatus, outcome }) {
+  if (bookingStatus === 'confirmed') return 'This booking is already paid and confirmed.';
+  if (outcome === 'refund_required') {
+    return 'Payment was received but the booking could not be kept. A refund has been opened.';
+  }
+  if (outcome && !['pending', 'failed', 'expired', 'canceled', 'inactive'].includes(outcome)) {
+    return 'Payment was received but needs checking. Please contact KRP.';
+  }
+  return null;
+}
+module.exports = { cancelPendingBooking, cancelBlockReason };

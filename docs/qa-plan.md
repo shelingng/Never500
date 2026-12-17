@@ -11,7 +11,7 @@ Drafted with AI assistance. **Manual results must be filled in by the person who
 | Automated app tests | `cd krp_play`, then `flutter test` (fake services, no network) |
 | Automated backend tests | `npm --prefix krp_play/backend test` |
 | Database tests | `database/tests/`, on an **empty, disposable** PostgreSQL only |
-| Manual app tests | Chrome with the Billplz **sandbox** (no real money) |
+| Manual app tests | Chrome with the HitPay **sandbox** (no real money) |
 | Screen sizes | Desktop 1366 x 768 and phone 390 x 844 |
 | Accounts | Student A (`krp`), Student B (`non_krp`), one admin. Test accounts only; never write passwords here |
 

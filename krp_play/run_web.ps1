@@ -1,5 +1,5 @@
 # Runs the app in Chrome with the local Flutter web engine (avoids the blank page
-# when gstatic.com is blocked) and points checkout at the local payment backend.
+# when gstatic.com is blocked) and points cancelling at the local backend.
 # Usage: .\run_web.ps1            (backend at http://localhost:3000)
 #        .\run_web.ps1 https://xxxx-3000.asse.devtunnels.ms
 param([string]$BackendUrl = "http://localhost:3000")
