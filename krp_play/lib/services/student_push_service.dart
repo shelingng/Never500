@@ -49,7 +49,7 @@ if (token == null || token.isEmpty) return;
     _refreshSub = messaging.onTokenRefresh.listen((newToken) async {
       try {
         await _syncToken(newToken);
-      } catch (_) {}
+      } catch (e) {debugPrint('[KRP student push] failed: $e');}
     });
   }
 

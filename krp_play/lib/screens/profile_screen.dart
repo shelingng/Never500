@@ -82,6 +82,16 @@ class _ProfileScreenState extends _ProfileSectionsState {
     });
   }
 
+  @override
+  void didUpdateWidget(covariant ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      setState(() {
+        _tab = widget.initialTab;
+      });
+    }
+  }
+
   _loadLiveBookings() async {
     final results = await BookingService().getUserBookings();
     if (mounted) {
@@ -204,7 +214,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 const SizedBox(height: 20),
                 _personalDetails(),
               ],
-              if (widget.initialTab == 1) ...[
+              if (widget.initialTab == 1 || widget.initialTab == 2) ...[
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
