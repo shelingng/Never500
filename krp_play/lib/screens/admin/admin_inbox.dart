@@ -5,13 +5,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../firebase_options.dart';
+import '../../platform/foreground_push.dart';
 
 typedef Alert = Map<String,dynamic>;
 
 class AdminInbox extends StatefulWidget {
   final void Function(String,String) open;
   final bool preview;
-  const AdminInbox({super.key, required this.open, this.preview=false});
+  final bool student;
+  const AdminInbox({super.key, required this.open, this.preview=false, this.student=false});
   @override
   AdminInboxState createState()=>AdminInboxState();
 }
@@ -28,6 +30,9 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
   bool signingOut=false;
   bool ready=false,loading=false,again=false,disposed=false;
   StreamSubscription<String>? refresh;
+  ModalBottomSheetRoute<void>? _sheetRoute;
+  bool _notifiersDisposed=false;
+  bool _enablingPush=false;
   // Firebase Web Push public key. Override for a different deployment.
   static const vapid = String.fromEnvironment(
     'KRP_VAPID',
@@ -45,7 +50,7 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
       return;
     }
     WidgetsBinding.instance.addObserver(this);
-    uid=db.auth.currentUser?.id;
+    try { uid=db.auth.currentUser?.id; } catch (_) { return; }
     if(uid==null) return;
     channel=db.channel('admin19-$uid').onPostgresChanges(
       event:PostgresChangeEvent.all,schema:'public',table:'admin19_alerts',
@@ -65,7 +70,11 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
         await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
       }
       if(!active)return;
-      subs.add(FirebaseMessaging.onMessage.listen((m){if(m.data.containsKey('admin19'))load();}));
+      if(!kIsWeb && defaultTargetPlatform==TargetPlatform.iOS){
+        await FirebaseMessaging.instance.setForegroundNotificationPresentationOptions(alert:true,badge:true,sound:true);
+      }
+      if(!active)return;
+      subs.add(FirebaseMessaging.onMessage.listen(foreground));
       subs.add(FirebaseMessaging.onMessageOpenedApp.listen((m)=>handle(m)));
       final m=await FirebaseMessaging.instance.getInitialMessage();
       if(active && m!=null)handle(m);
@@ -77,12 +86,26 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     } catch(_){if(active)push.value='Push unavailable';}
   }
 
+  Future<void> foreground(RemoteMessage m) async {
+    if (!active || !m.data.containsKey('admin19')) return;
+    final id=m.data['admin19'];
+    try {
+      final row=await db.from('admin19_alerts').select().eq('recipient',uid!).eq('id',id).maybeSingle();
+      if(active && row!=null && row['is_read']==false &&
+          widget.student == (row['kind']=='refund_cancelled')) {
+        showForegroundPush(id.toString(), 'KRP PLAY · ${title(row)}',
+          detail(row) ?? 'Open your notification inbox for details.');
+      }
+    } catch (_) {}
+    if(active) load();
+  }
+
   Future<void> handle(RemoteMessage m)async{
     final id=m.data['admin19'];
     if(!active || id==null)return;
     try{
       final row=await db.from('admin19_alerts').select().eq('recipient',uid!).eq('id',id).maybeSingle();
-      if(active && row!=null)open(row);
+      if(active && row!=null && (widget.student == (row['kind']=='refund_cancelled')))open(row);
     }catch(_){if(active)load();}
   }
 
@@ -96,8 +119,11 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
   }
 
   Future<void> enablePush({bool ask=true}) async{
-    if(!active || widget.preview)return;
+    if(!active || widget.preview || _enablingPush)return;
     if(kIsWeb && vapid.isEmpty){push.value='VAPID key missing';return;}
+    _enablingPush=true;
+    push.value='Enabling push…';
+    var stage='permission';
     try{
       final f=FirebaseMessaging.instance;
       if(ask){
@@ -105,16 +131,27 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
         if(!active)return;
         if(p.authorizationStatus!=AuthorizationStatus.authorized){push.value='Check permissions';return;}
       }
-      final t=await f.getToken(vapidKey:kIsWeb?vapid:null);
+      stage='Firebase token';
+      final t=await f.getToken(vapidKey:kIsWeb?vapid:null)
+          .timeout(const Duration(seconds:25));
+      if(!active)return;
       if(t==null)throw StateError('Token unavailable');
+      stage='device registration';
       await saveToken(t);
+      if(!active)return;
       await refresh?.cancel();
       if(!active)return;
       refresh=f.onTokenRefresh.listen((t)async{
         try{await saveToken(t);}catch(_){if(active)push.value='Retry push';}
       });
       push.value='Push enabled';
-    }catch(_){if(active)push.value='Retry push';}
+    }catch(e){
+      final code=e is FirebaseException ? e.code : e.runtimeType.toString();
+      debugPrint('[KRP push] $stage failed: $code');
+      if(active)push.value='Retry push ($stage)';
+    }finally{
+      _enablingPush=false;
+    }
   }
 
   Future<void> disablePush()async{
@@ -142,7 +179,7 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
         final page=await db.from('admin19_alerts').select().eq('recipient',uid!)
           .order('created_at',ascending:false).order('id').range(i,i+199);
         if(!active)return;
-        next.addAll(page);
+        next.addAll(page.where((r)=>widget.student == (r['kind']=='refund_cancelled')));
         if(page.length<200)break;
       }
       final old=rows.value.map((r)=>r['id']).toSet();
@@ -156,9 +193,12 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     finally{loading=false;if(again){again=false;load();}}
   }
 
-  String title(Alert r)=>r['kind']=='report'?'New student report':'Booking confirmed';
+  String title(Alert r)=>r['kind']=='refund_cancelled'?'Reserved session cancelled':r['kind']=='report'?'New student report':'Booking confirmed';
+  String? detail(Alert r)=>r['kind']=='refund_cancelled'
+      ? 'A reserved session was cancelled by management. Your refund request was created and will be processed as soon as possible. Check Booking Records for updates.'
+      : null;
   void popup(Alert row){
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(title(row)),
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(detail(row) == null ? title(row) : '${title(row)} · ${detail(row)}'),
       action:SnackBarAction(label:'View',onPressed:(){if(active)open(row);})));
   }
 
@@ -185,14 +225,23 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
   }
 
   void open(Alert row){
+    if(!active)return;
     mark(row);
     widget.open(row['kind'] as String,row['source_id'] as String);
   }
 
   void sheet(){
-    showModalBottomSheet<void>(context:context,isScrollControlled:true,useSafeArea:true,
-      showDragHandle:true,builder:(ctx)=>SafeArea(child:FractionallySizedBox(heightFactor:.78,
-      child:AnimatedBuilder(animation:Listenable.merge([rows,status,push]),builder:(_,child){
+    if(!active || _sheetRoute!=null)return;
+    final navigator=Navigator.of(context);
+    // Keep the route identity and the same Listenable for the entire overlay.
+    final animation=Listenable.merge([rows,status,push]);
+    final route=ModalBottomSheetRoute<void>(
+      isScrollControlled:true,useSafeArea:true,showDragHandle:true,
+      capturedThemes:InheritedTheme.capture(from:context,to:navigator.context),
+      barrierLabel:MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      builder:(ctx)=>SafeArea(child:FractionallySizedBox(heightFactor:.78,
+      child:AnimatedBuilder(animation:animation,builder:(_,child){
+        if(disposed || !active)return const SizedBox.shrink();
         final list=rows.value;
         return Column(children:[
           ListTile(title:Text(widget.preview?'Preview · Notifications':'Notifications',
@@ -213,15 +262,31 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
               final date=DateTime.parse(r['created_at'] as String).toLocal();
               return ListTile(tileColor:unread?const Color(0xffeff8e2):null,
                 leading:CircleAvatar(backgroundColor:const Color(0xff173f32),
-                  child:Icon(report?Icons.flag_outlined:Icons.event_available,color:const Color(0xffd2f865))),
+                  child:Icon(r['kind']=='refund_cancelled'?Icons.payments_outlined:report?Icons.flag_outlined:Icons.event_available,color:const Color(0xffd2f865))),
                 title:Text(title(r),style:TextStyle(fontWeight:unread?FontWeight.w700:FontWeight.w400)),
-                subtitle:Text('${date.toString().substring(0,16)} · ${r["source_id"].toString().split("-").first}'),
+                subtitle:Text(detail(r) == null
+                    ? '${date.toString().substring(0,16)} · ${r["source_id"].toString().split("-").first}'
+                    : '${detail(r)}\n${date.toString().substring(0,16)}'),
                 trailing:unread?IconButton(tooltip:'Mark as read',icon:const Icon(Icons.mark_email_read_outlined),
                   onPressed:()=>mark(r)):const Icon(Icons.chevron_right),
                 onTap:(){Navigator.pop(ctx);open(r);});
             }))),
         ]);
       }))));
+    _sheetRoute=route;
+    // The pop result completes before the reverse animation. Wait for the
+    // overlay to be removed before disposing anything it listens to.
+    route.completed.then((_){
+      if(identical(_sheetRoute,route))_sheetRoute=null;
+      if(disposed)_disposeNotifiers();
+    });
+    navigator.push(route);
+  }
+
+  void _disposeNotifiers(){
+    if(_notifiersDisposed)return;
+    _notifiersDisposed=true;
+    rows.dispose();status.dispose();push.dispose();
   }
 
   @override
@@ -239,7 +304,19 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     for(final s in subs){s.cancel();}
     refresh?.cancel();
     if(channel!=null)db.removeChannel(channel!);
-    rows.dispose();status.dispose();push.dispose();
+    final route=_sheetRoute;
+    if(route==null){
+      _disposeNotifiers();
+    }else{
+      // Never pop another screen. Retire only our own modal after this frame.
+      // Notifiers remain alive until route.completed (including exit animation).
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        final navigator=route.navigator;
+        if(navigator!=null && navigator.mounted && route.isActive){
+          navigator.removeRoute(route);
+        }
+      });
+    }
     super.dispose();
   }
 }

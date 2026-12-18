@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../../services/admin_overview_metrics.dart';
 import 'admin_metric_card.dart';
 import 'refunds.dart';
 import 'user_reports.dart';
@@ -29,6 +31,19 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
   final supabase = Supabase.instance.client;
   String _selectedView = 'Daily';
   bool _isLoading = true;
+  bool _reading = false;
+  bool _refreshAgain = false;
+  String? _refreshError;
+  Timer? _refreshTimer;
+  Timer? _pollTimer;
+  DateTime _statsAt = DateTime.now();
+
+  void _queueRefresh() {
+    if (!mounted || _refreshTimer?.isActive == true) return;
+    _refreshTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _fetchOverviewData();
+    });
+  }
 
   RealtimeChannel? _bookingSubscription;
 
@@ -67,23 +82,24 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
   }
 
   void _setupRealtime() {
-    _bookingSubscription = supabase
-        .channel('public:bookings')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'bookings',
-          callback: (payload) {
-            if (mounted) {
-              _fetchOverviewData();
-            }
-          },
-        )
-        .subscribe();
+    var channel = supabase.channel('admin-overview');
+    for (final table in ['bookings', 'payments', 'reports', 'refunds']) {
+      channel = channel.onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: table,
+        callback: (_) => _queueRefresh(),
+      );
+    }
+    _bookingSubscription = channel.subscribe();
+    // Also refresh when a table is not in the Realtime publication.
+    _pollTimer = Timer.periodic(const Duration(seconds: 45), (_) => _queueRefresh());
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
+    _pollTimer?.cancel();
     if (_bookingSubscription != null) {
       supabase.removeChannel(_bookingSubscription!);
     }
@@ -91,149 +107,52 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
   }
 
   Future<void> _fetchOverviewData() async {
-    setState(() => _isLoading = true);
+    if (!mounted) return;
+    if (_reading) {
+      _refreshAgain = true;
+      return;
+    }
+    _reading = true;
     try {
       final allBookingsResp = await supabase
           .from('bookings')
-          .select('*, profiles!booking_user_id_fkey(full_name, matric_number)');
-      final List<dynamic> allBookings = List<dynamic>.from(allBookingsResp);
-
+          .select('*, profiles!booking_user_id_fkey(full_name, matric_number), payments(status, amount, currency, paid_at, payment_gateway, transaction_reference, hitpay_payment_request_id)');
+      final allBookings = List<Map>.from(allBookingsResp);
+      final reports = List<Map>.from(await supabase
+          .from('reports').select('status, created_at'));
+      final failedRows = await supabase
+          .from('refunds').select('id').eq('status', 'failed');
       allBookings.sort((a, b) {
-        final dateA =
-            DateTime.tryParse(a['created_at']?.toString() ?? '') ??
-            DateTime(2000);
-        final dateB =
-            DateTime.tryParse(b['created_at']?.toString() ?? '') ??
-            DateTime(2000);
+        final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '') ?? DateTime(2000);
+        final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '') ?? DateTime(2000);
         return dateB.compareTo(dateA);
       });
-
-      final List<dynamic> bookingRows = allBookings.where((b) {
-        final status = (b['status']?.toString() ?? '').trim().toLowerCase();
-        return !status.startsWith('closed');
-      }).toList();
-
-      final recentData = bookingRows.take(4).toList();
       final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-
-      int dailyB = 0, weeklyB = 0, monthlyB = 0;
-      int dailyR = 0, weeklyR = 0, monthlyR = 0;
-      int dailyActive = 0, weeklyActive = 0, monthlyActive = 0;
-
-      for (var b in bookingRows) {
-        final status = (b['status']?.toString() ?? '').toLowerCase().trim();
-        final isActive =
-            status == 'confirmed' || status == 'paid' || status == 'booked';
-
-        final rawPayload = b['checkout_payload'];
-        Map<String, dynamic>? firstCartItem;
-        if (rawPayload is List &&
-            rawPayload.isNotEmpty &&
-            rawPayload.first is Map) {
-          firstCartItem = Map<String, dynamic>.from(rawPayload.first as Map);
-        }
-
-        final String dateString =
-            (b['booking_date'] ??
-                    firstCartItem?['booking_date'] ??
-                    firstCartItem?['date'] ??
-                    b['created_at'] ??
-                    now)
-                .toString();
-
-        final bDateRaw = DateTime.tryParse(dateString) ?? now;
-        final bDate = DateTime(bDateRaw.year, bDateRaw.month, bDateRaw.day);
-
-        final rawAmount = b['total_amount'] ?? b['amount'];
-        int amount = 0;
-        if (rawAmount != null) {
-          if (rawAmount is num) {
-            amount = rawAmount.toInt();
-          } else if (rawAmount is String) {
-            amount = double.tryParse(rawAmount)?.toInt() ?? 0;
-          }
-        }
-
-        final diffDays = bDate.difference(today).inDays.abs();
-
-        if (diffDays == 0) {
-          dailyB++;
-          dailyR += amount;
-          if (isActive) dailyActive++;
-        }
-        if (diffDays <= 7) {
-          weeklyB++;
-          weeklyR += amount;
-          if (isActive) weeklyActive++;
-        }
-        if (diffDays <= 30) {
-          monthlyB++;
-          monthlyR += amount;
-          if (isActive) monthlyActive++;
-        }
-      }
-
-      int dailyRep = 0, weeklyRep = 0, monthlyRep = 0;
-      try {
-        final allReports = await supabase
-            .from('reports')
-            .select('status, created_at');
-        for (var r in allReports) {
-          final rStatus = (r['status']?.toString() ?? '').toLowerCase();
-          if (rStatus == 'submitted' || rStatus == 'under review') {
-            final rDateRaw =
-                DateTime.tryParse(r['created_at']?.toString() ?? '') ?? now;
-            final rDate = DateTime(rDateRaw.year, rDateRaw.month, rDateRaw.day);
-            final diffDays = rDate.difference(today).inDays.abs();
-
-            if (diffDays == 0) dailyRep++;
-            if (diffDays <= 7) weeklyRep++;
-            if (diffDays <= 30) monthlyRep++;
-          }
-        }
-      } catch (_) {}
-
-      int failedRefunds = 0;
-      try {
-        final failedRows = await supabase
-            .from('refunds')
-            .select('id, status')
-            .eq('status', 'failed');
-        failedRefunds = (failedRows as List).length;
-      } catch (_) {}
-
+      final stats = overviewStats(
+        bookings: allBookings,
+        reports: reports,
+        failedRefunds: failedRows.length,
+        now: now,
+      );
+      if (!mounted) return;
       setState(() {
-        _recentReservations = recentData;
-        _dashboardBookingRows = bookingRows;
-        _dashboardStats = {
-          'Daily': {
-            'bookings': '$dailyB',
-            'revenue': 'RM $dailyR',
-            'active': '$dailyActive',
-            'reports': '$dailyRep',
-            'failed': '$failedRefunds',
-          },
-          'Weekly': {
-            'bookings': '$weeklyB',
-            'revenue': 'RM $weeklyR',
-            'active': '$weeklyActive',
-            'reports': '$weeklyRep',
-            'failed': '$failedRefunds',
-          },
-          'Monthly': {
-            'bookings': '$monthlyB',
-            'revenue': 'RM $monthlyR',
-            'active': '$monthlyActive',
-            'reports': '$monthlyRep',
-            'failed': '$failedRefunds',
-          },
-        };
+        _isLoading = false;
+        _refreshError = null;
+        _statsAt = now;
+        _recentReservations = allBookings.where(overviewActive).take(4).toList();
+        _dashboardBookingRows = allBookings;
+        _dashboardStats = stats;
       });
     } catch (e) {
       debugPrint('Dashboard Error: $e');
+      if (mounted) setState(() => _refreshError = 'Could not refresh dashboard data. Pull down to retry.');
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      _reading = false;
+      if (mounted && _isLoading) setState(() => _isLoading = false);
+      if (_refreshAgain) {
+        _refreshAgain = false;
+        _queueRefresh();
+      }
     }
   }
 
@@ -272,7 +191,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '— ${DateTime.now().toString().split(' ')[0]}',
+                    '— ${malaysiaDay(_statsAt).toString().split(' ')[0]}',
                     style: const TextStyle(
                       color: Color(0xFF173F32),
                       fontWeight: FontWeight.bold,
@@ -298,6 +217,11 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
             'Bookings, payments and requests at a glance.',
             style: TextStyle(color: Colors.grey, fontSize: 14),
           ),
+          if (_refreshError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_refreshError!, style: const TextStyle(color: Colors.red)),
+            ),
           const SizedBox(height: 32),
 
           LayoutBuilder(
@@ -377,7 +301,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     const Color(0xFFE8F5E9),
                     '$_selectedView BOOKINGS'.toUpperCase(),
                     currentStats['bookings']!,
-                    'Live database records',
+                    'Bookings by session date',
                   ),
                   _buildStatCard(
                     width,
@@ -385,7 +309,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     const Color(0xFFE3F2FD),
                     '$_selectedView REVENUE'.toUpperCase(),
                     currentStats['revenue']!,
-                    'Confirmed payments',
+                    'Gross paid amount by payment date',
                   ),
                   _buildStatCard(
                     width,
@@ -393,7 +317,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     const Color(0xFFF3E5F5),
                     'ACTIVE RESERVATIONS',
                     currentStats['active']!,
-                    'Paid and reserved',
+                    'Confirmed reservations by session date',
                   ),
                   _buildStatCard(
                     width,
@@ -587,40 +511,11 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
       _showFailedRefunds();
       return;
     }
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final limit = _selectedView == 'Daily'
-        ? 0
-        : _selectedView == 'Weekly'
-        ? 7
-        : 30;
-    final rows = _dashboardBookingRows.where((raw) {
-      final b = raw as Map;
-      final payload = b['checkout_payload'];
-      final first =
-          payload is List && payload.isNotEmpty && payload.first is Map
-          ? payload.first as Map
-          : <dynamic, dynamic>{};
-      final parsed =
-          DateTime.tryParse(
-            (b['booking_date'] ??
-                    first['booking_date'] ??
-                    first['date'] ??
-                    b['created_at'] ??
-                    now)
-                .toString(),
-          ) ??
-          now;
-      final delta = DateTime(
-        parsed.year,
-        parsed.month,
-        parsed.day,
-      ).difference(today).inDays.abs();
-      final status = (b['status'] ?? '').toString().trim().toLowerCase();
-      return delta <= limit &&
-          (!title.contains('ACTIVE') ||
-              ['confirmed', 'paid', 'booked'].contains(status));
-    }).toList();
+    final metric = title.contains('REVENUE')
+        ? 'revenue'
+        : title.contains('ACTIVE') ? 'active' : 'bookings';
+    final rows = _dashboardBookingRows.where((raw) =>
+        overviewMatches(raw as Map, metric, _selectedView, _statsAt)).toList();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
