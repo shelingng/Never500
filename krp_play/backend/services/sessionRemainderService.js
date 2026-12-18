@@ -142,15 +142,16 @@ async function processBookingReminder({
   sessionTime,
   tokens = [],
 }) {
-  const { error: insertError } = await supabase
-    .from('booking_notifications')
-    .insert({
-      booking_id: booking.id,
-      user_id: booking.user_id,
-      kind: 'reminder_30m',
-      title: `Session starting in ${REMINDER_LEAD_MINUTES} min`,
-      body: `${facilityName} (${sessionTime})`,
-    });
+ const { error: insertError } = await supabase
+  .from('notifications')
+  .insert({
+    booking_id: booking.id,
+    user_id: booking.user_id,
+    notification_type: 'reminder_30m',
+    title: `Session starting in ${REMINDER_LEAD_MINUTES} min`,
+    message: `${facilityName} (${sessionTime})`,
+    is_read: false,
+  });
 
   if (insertError) {
     // Unique constraint violation means this reminder was already sent
