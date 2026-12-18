@@ -12,6 +12,7 @@ import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
 import 'admin/admin_inbox.dart';
+import 'student_inbox.dart';
 
 class FacilityInfoScreen extends StatefulWidget {
   final String category;
@@ -45,7 +46,10 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   static const Color pageBackground = Color(0xFFF4F6F4);
   static const Color sidebarMuted = Color(0xFFA0B0A8);
 
-  final _studentInbox = GlobalKey<AdminInboxState>();
+  final _studentInbox = GlobalKey<StudentInboxState>();
+  static void Function(String kind, String sourceId)? _activeOpenHandler;
+  static int? _pendingSelectedTab;
+  static int? _pendingBookingsSubTab;
   List<Booking> _draftCart = [];
   final Set<String> _restoredExpiredOrderIds = {};
 
@@ -65,6 +69,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   }
 
   int _selectedTab = 0;
+  int _bookingsInitialTab = 1;
   int _currentCarouselIndex = 0;
 
   // Added Refresh Key for Real-Time Updates
@@ -109,14 +114,34 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   @override
   void initState() {
     super.initState();
+
+    // 页面重建时自动恢复要跳过去的 tab
+    if (_pendingSelectedTab != null) {
+      _selectedTab = _pendingSelectedTab!;
+      _bookingsInitialTab = _pendingBookingsSubTab ?? 1;
+      _pendingSelectedTab = null;
+      _pendingBookingsSubTab = null;
+    }
+
     _hoursRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
     unawaited(
-      StudentPushService.instance.registerForCurrentUser(
-        requestPermission: true,
-      ),
+      StudentPushService.instance
+          .registerForCurrentUser(requestPermission: false)
+          .catchError((_) {}),
     );
+    _activeOpenHandler = (kind, sourceId) {
+      debugPrint('[FacilityInfo] ACTIVE HANDLER -> kind=$kind mounted=$mounted');
+      final subTab = kind == 'refund_cancelled' ? 2 : 1;
+      _pendingSelectedTab = 1;
+      _pendingBookingsSubTab = subTab;
+      if (!mounted) return;
+      setState(() {
+        _selectedTab = 1;
+        _bookingsInitialTab = subTab;
+      });
+    };
   }
 
   static const _mapsUrl =
@@ -564,12 +589,13 @@ widget.onLogout!();
           ),
         ),
         actions: [
-          AdminInbox(key: _studentInbox, student: true, open: (_, __) {
-            if (mounted) setState(() {
-              _selectedTab = 1;
-              _refreshKey++;
-            });
-          }),
+          StudentInbox(
+            key: _studentInbox,
+            open: (kind, sourceId) {
+              debugPrint('[FacilityInfo] OPEN -> kind=$kind mounted=$mounted');
+              _activeOpenHandler?.call(kind, sourceId);
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.receipt_long_outlined, size: 22),
             tooltip: 'Booking Records',
@@ -707,7 +733,7 @@ widget.onLogout!();
                 ),
               ],
             ),
-            _studentSection('student-bookings', 1),
+            _studentSection('student-bookings', _bookingsInitialTab),
             _studentSection('student-reports', 3),
             _studentSection('student-profile', 0),
           ],
@@ -759,19 +785,19 @@ widget.onLogout!();
 
   // Attach the dynamic refresh key to refresh real-time data
   Widget _studentSection(String sectionKey, int initialTab) {
-    final profile = ProfileScreen(
-      key: ValueKey('$sectionKey-$_refreshKey'),
+    final safeTab = initialTab < 0 ? 0 : initialTab;
+    return ProfileScreen(
+      key: ValueKey(sectionKey),
       email: widget.email,
       fullName: widget.studentName,
       contact: widget.contact,
       matric: widget.matric,
       category: widget.category,
-      initialTab: initialTab,
+      initialTab: safeTab,
       navigationSection: true,
     );
-    return profile;
   }
-
+  
   Widget _drawerItem({
     required IconData icon,
     required String title,
