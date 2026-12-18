@@ -1,12 +1,16 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'firebase_options.dart';
 import 'models/payment_result.dart';
 import 'models/student_category.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'platform/app_url.dart';
-import 'screens/login_screen.dart';
-import 'screens/facility_info_screen.dart';
-import 'screens/payment_result_screen.dart';
 import 'screens/admin/admin_dashboard.dart';
+import 'screens/facility_info_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/payment_result_screen.dart';
 import 'services/auth_service.dart';
 import 'services/payment_return_store.dart';
 
@@ -14,13 +18,31 @@ import 'services/payment_return_store.dart';
 /// The navigator rewrites an unknown path to `/`, so this has to be captured first.
 String? launchPaymentBookingId;
 
-main() async {
+bool get _supportsFirebase =>
+    kIsWeb ||
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  if (!_supportsFirebase) return;
+  if (Firebase.apps.isEmpty) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
+}
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   configureAppUrl();
   final returned = paymentReturnBookingId(currentAppUri());
   if (returned != null) {
     launchPaymentBookingId = returned;
     await PaymentReturnStore.instance.remember(returned);
+  }
+
+  if (_supportsFirebase && Firebase.apps.isEmpty) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   }
 
   // Replace with your actual Supabase URL and Anon Key
