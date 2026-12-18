@@ -3,6 +3,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:web/web.dart' as web;
 import 'firebase_options.dart';
 import 'models/payment_result.dart';
 import 'models/student_category.dart';
@@ -18,6 +19,9 @@ import 'services/payment_return_store.dart';
 /// The navigator rewrites an unknown path to `/`, so this has to be captured first.
 String? launchPaymentBookingId;
 
+final GlobalKey<ScaffoldMessengerState> rootMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
 bool get _supportsFirebase =>
     kIsWeb ||
     defaultTargetPlatform == TargetPlatform.android ||
@@ -29,6 +33,33 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   if (Firebase.apps.isEmpty) {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   }
+}
+
+void setupForegroundNotificationListener() {
+  FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    final notification = message.notification;
+    if (notification == null) return;
+
+    final title = notification.title ?? 'KRP PLAY';
+    final body = notification.body ?? '';
+
+    // 1. 页面内弹出浮动提示条
+    rootMessengerKey.currentState?.showSnackBar(
+      SnackBar(
+        content: Text('$title\n$body'),
+        duration: const Duration(seconds: 5),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    // 2. 前台开着网页时，也直接弹出右下角 Chrome 系统横幅
+    if (kIsWeb && web.Notification.permission == 'granted') {
+      web.Notification(
+        title,
+        web.NotificationOptions(body: body),
+      );
+    }
+  });
 }
 
 void main() async {
@@ -43,6 +74,7 @@ void main() async {
   if (_supportsFirebase && Firebase.apps.isEmpty) {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    setupForegroundNotificationListener();
   }
 
   // Replace with your actual Supabase URL and Anon Key
@@ -60,6 +92,7 @@ class KrpPlayApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      scaffoldMessengerKey: rootMessengerKey,
       debugShowCheckedModeBanner: false,
       title: 'KRP PLAY',
       theme: ThemeData(
