@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const nodemailer = require('nodemailer');
 const { createClient } = require('@supabase/supabase-js');
+const { processBookingReminder,sendReminderPush, } = require('./services/sessionRemainderService');
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -286,6 +287,146 @@ async function emailNewConfirmations() {
     }
 }
 
+const REMINDER_CHECK_EVERY_MS = 60 * 1000; // 每 1 分钟检查一次
+const REMINDER_LEAD_MINUTES = Number(process.env.REMINDER_LEAD_MINUTES || 30);
+let checkingReminders = false;
+
+async function sendBookingConfirmedNotification(booking) {
+    // 1. 防止重复发送：检查该订单是否已经发过 booking_confirmed
+    const { data: existing, error: checkErr } = await supabase
+        .from('notifications')
+        .select('id')
+        .eq('booking_id', booking.id)
+        .eq('notification_type', 'booking')
+        .maybeSingle();
+
+    if (checkErr) {
+        console.error('❌ [CONFIRMED CHECK ERROR]:', checkErr.message);
+        return;
+    }
+    if (existing) return;
+
+    // 2. 整理场地名称和时间
+    const firstSlot = (booking.booking_items || [])
+        .map((i) => i.time_slots)
+        .filter(Boolean)
+        .sort((a, b) =>
+            `${a.slot_date} ${a.start_time}`.localeCompare(`${b.slot_date} ${b.start_time}`)
+        )[0];
+
+    const facilityName = firstSlot?.facilities?.name || 'Facility';
+    const sessionTime = firstSlot
+        ? `${firstSlot.slot_date} ${String(firstSlot.start_time).slice(0, 5)}`
+        : '';
+
+    const title = 'Booking Confirmed!';
+    const message = `Your booking ${booking.booking_reference} for ${facilityName} (${sessionTime}) is confirmed.`;
+
+    // 3. 写入 Supabase public.notifications 表
+    const { error: insertErr } = await supabase.from('notifications').insert({
+        booking_id: booking.id,
+        user_id: booking.user_id,
+        notification_type: 'booking',
+        title,
+        message,
+        is_read: false,
+    });
+    if (insertErr) {
+        console.error('❌ [CONFIRMED INSERT ERROR]:', insertErr.message);
+        return;
+    }
+
+    // 4. 从 admin19_devices 查询最新的 FCM token
+    const { data: devices, error: devErr } = await supabase
+        .from('admin19_devices')
+        .select('token')
+        .eq('owner_id', booking.user_id);
+
+    if (devErr) {
+        console.error('❌ [CONFIRMED DEVICES ERROR]:', devErr.message);
+        return;
+    }
+    const tokens = (devices || []).map((d) => d.token).filter(Boolean);
+
+    // 5. 发送 FCM 推送
+    let pushed = 0;
+    if (tokens.length > 0 && typeof sendReminderPush === 'function') {
+    const pushResult = await sendReminderPush(tokens, title, message);
+    console.log(`✅ Confirmed notification sent for ${booking.booking_reference}:`, pushResult);
+} else {
+    console.log(`⚠️ Confirmed notification saved (no FCM token) for ${booking.booking_reference}`);
+}
+}
+
+async function checkUpcomingReminders() {
+    if (checkingReminders) return;
+    checkingReminders = true;
+    try {
+        const now = Date.now();
+        // 查出未来 (REMINDER_LEAD_MINUTES + 1) 分钟内即将开始的已确认订单
+        const { data: bookings, error } = await supabase
+            .from('bookings')
+            .select('id, user_id, booking_reference, status, booking_items(time_slots(slot_date, start_time, facilities(name)))')
+            .eq('status', 'confirmed');
+        if (error) throw error;
+
+        console.log(`🔍 [Reminder] Found ${(bookings || []).length} confirmed booking(s)`);
+
+        for (const booking of bookings || []) {
+            const firstSlot = (booking.booking_items || [])
+                .map((i) => i.time_slots)
+                .filter(Boolean)
+                .sort((a, b) => `${a.slot_date} ${a.start_time}`.localeCompare(`${b.slot_date} ${b.start_time}`))[0];
+            if (!firstSlot) {
+                console.log(`   - ${booking.booking_reference}: skipped (no time_slots)`);
+                continue;
+            }
+
+            // 按马来西亚时间 (+08:00) 解析开场时间
+            const startMs = new Date(`${firstSlot.slot_date}T${firstSlot.start_time}+08:00`).getTime();
+            const minutesUntil = (startMs - now) / 60000;
+            console.log(`   - ${booking.booking_reference}: ${firstSlot.slot_date} ${firstSlot.start_time} (in ${minutesUntil.toFixed(1)} min)`);
+            if (minutesUntil > 0) {
+                await sendBookingConfirmedNotification(booking);
+            }
+
+            if (minutesUntil > 0 && minutesUntil <= REMINDER_LEAD_MINUTES) {
+                const { data: devices, error: devErr } = await supabase
+                    .from('admin19_devices')
+                    .select('token')
+                    .eq('owner_id', booking.user_id);
+            if (devErr) console.error('❌ [DEVICES ERROR]:', devErr.message);
+            const tokens = (devices || []).map((d) => d.token).filter(Boolean);
+            console.log(`   - user ${booking.user_id} has ${tokens.length} FCM token(s)`);
+
+                const { data: userData } = await supabase.auth.admin.getUserById(booking.user_id);
+                const studentEmail = userData?.user?.email || null;
+                const studentName = userData?.user?.user_metadata?.full_name || 'Student';
+                const facilityName = firstSlot.facilities?.name || 'Facility';
+                const sessionTime = `${firstSlot.slot_date} ${String(firstSlot.start_time).slice(0, 5)}`;
+
+                const result = await processBookingReminder({
+                    supabase,
+                    booking,
+                    studentEmail,
+                    studentName,
+                    facilityName,
+                    sessionTime,
+                    tokens,
+                });
+
+                if (!result.duplicate) {
+                    console.log(`🔔 Reminder processed for ${booking.booking_reference}: push=${result.push.sent}`);
+                }
+            }
+        }
+    } catch (err) {
+        console.error('❌ [REMINDER ERROR]:', err.message);
+    } finally {
+        checkingReminders = false;
+    }
+}
+
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
 app.listen(PORT, () => {
@@ -294,4 +435,6 @@ app.listen(PORT, () => {
     if (!hasEmail) console.warn('⚠️ SMTP_USER / SMTP_PASS are not set: confirmation emails will not be sent.');
     reconcilePayments(); // once at start-up, then every 2 minutes
     setInterval(reconcilePayments, RECONCILE_EVERY_MS);
+    checkUpcomingReminders(); 
+    setInterval(checkUpcomingReminders, REMINDER_CHECK_EVERY_MS);
 });
