@@ -10,6 +10,7 @@ import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
+import 'admin/admin_inbox.dart';
 
 class FacilityInfoScreen extends StatefulWidget {
   final String category;
@@ -43,6 +44,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   static const Color pageBackground = Color(0xFFF4F6F4);
   static const Color sidebarMuted = Color(0xFFA0B0A8);
 
+  final _studentInbox = GlobalKey<AdminInboxState>();
   List<Booking> _draftCart = [];
   final Set<String> _restoredExpiredOrderIds = {};
 
@@ -509,7 +511,9 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                       'Log out',
                       style: TextStyle(color: Color(0xFFFF6B6B)),
                     ),
-                    onTap: () {
+                    onTap: () async {
+                      await _studentInbox.currentState?.disablePush();
+                      if (!mounted || !context.mounted) return;
                       Navigator.pop(context);
                       widget.onLogout!();
                     },
@@ -553,6 +557,12 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
           ),
         ),
         actions: [
+          AdminInbox(key: _studentInbox, student: true, open: (_, __) {
+            if (mounted) setState(() {
+              _selectedTab = 1;
+              _refreshKey++;
+            });
+          }),
           IconButton(
             icon: const Icon(Icons.receipt_long_outlined, size: 22),
             tooltip: 'Booking Records',

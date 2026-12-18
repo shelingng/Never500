@@ -5,7 +5,6 @@ import {
   currencyIsMyr,
   HitPayError,
   hitpayRequest,
-  isRecord,
   isSandboxCheckoutUrl,
   logHitPayCheck,
   succeededCharge,
@@ -60,13 +59,13 @@ export async function settleHitPayRequest(
   }
   if (remote.status !== "completed") return "pending";
 
-  const payments = remote.payments;
   const charge = succeededCharge(remote);
-  if (Array.isArray(payments) && payments.length > 0 && !charge) {
-    throw new HitPayError("HitPay has not reported a succeeded payment yet.", 409, true);
-  }
-  const paidCents = charge ? toCents(charge.amount) : requestCents;
-  const paidCurrency = charge?.currency ?? remote.currency;
+  const chargeId = typeof charge?.id === "string" ? charge.id.trim() : "";
+  // A request marked completed alone is insufficient for this app: wait for
+  // a distinct, successful charge before changing the booking or alerting admins.
+  if (!charge || !chargeId || chargeId === requestId) return "pending";
+  const paidCents = toCents(charge.amount);
+  const paidCurrency = charge.currency ?? remote.currency;
   if (paidCents == null || paidCents !== requestCents || !currencyIsMyr(paidCurrency)) {
     logHitPayCheck({
       reason: currencyIsMyr(paidCurrency) ? "amount" : "currency",
@@ -110,16 +109,21 @@ export async function settleHitPayRequest(
     return String(linked ?? "rejected");
   }
 
-  const paidAt = isRecord(charge) && typeof charge.updated_at === "string"
-    ? charge.updated_at
-    : new Date().toISOString();
+  // Use a provider timestamp only when it includes an explicit timezone
+  // and isn't in the future. Otherwise record the server verification time.
+  const providerTime = typeof charge.updated_at === "string" &&
+      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(charge.updated_at)
+    ? Date.parse(charge.updated_at) : NaN;
+  const now = Date.now();
+  const paidAt = new Date(Number.isFinite(providerTime) && providerTime <= now
+    ? providerTime : now).toISOString();
   const { data: result, error } = await supabase.rpc("confirm_hitpay_payment", {
     p_request_id: requestId,
     p_amount: Number(paidCents) / 100,
     p_currency: "MYR",
     p_reference: reference,
     p_paid_at: paidAt,
-    p_transaction_ref: typeof charge?.id === "string" ? charge.id : requestId,
+    p_transaction_ref: chargeId,
     p_payment_method: actualPaymentMethod(charge),
   });
   if (error) throw new Error(error.message);

@@ -36,6 +36,11 @@ Deno.serve(async (req) => {
 
   try {
     const outcome = await settleHitPayRequest(serviceClient(), body.id);
+    if (outcome === "pending" && (eventType === "completed" || !eventType)) {
+      // The provider's successful charge may not be visible yet. Retry rather
+      // than acknowledging a completion without verified payment evidence.
+      return json(503, { error: "Payment verification pending." }, false);
+    }
     if (outcome === "unknown_request") {
       // The checkout row may not be linked yet. Ask HitPay to retry.
       return json(500, { error: "Payment request is not linked yet." }, false);
