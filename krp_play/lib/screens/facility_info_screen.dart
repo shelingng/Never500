@@ -6,6 +6,7 @@ import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/student_push_service.dart';
 import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
@@ -66,7 +67,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   int _selectedTab = 0;
   int _currentCarouselIndex = 0;
 
-  // 🌟 1. Added Refresh Key for Real-Time Updates
+  // Added Refresh Key for Real-Time Updates
   int _refreshKey = 0;
 
   final PageController _pageController = PageController();
@@ -111,6 +112,11 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
     _hoursRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
+    unawaited(
+      StudentPushService.instance.registerForCurrentUser(
+        requestPermission: true,
+      ),
+    );
   }
 
   static const _mapsUrl =
@@ -465,7 +471,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                               restoredExpiredOrderIds: _restoredExpiredOrderIds,
                             ),
                           ),
-                        ).then((_) => setState(() => _refreshKey++)); // 🌟 强制刷新
+                        ).then((_) => setState(() => _refreshKey++));
                       },
                     ),
                     _drawerItem(
@@ -512,10 +518,11 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                       style: TextStyle(color: Color(0xFFFF6B6B)),
                     ),
                     onTap: () async {
-                      await _studentInbox.currentState?.disablePush();
-                      if (!mounted || !context.mounted) return;
-                      Navigator.pop(context);
-                      widget.onLogout!();
+await _studentInbox.currentState?.disablePush();
+if (!mounted || !context.mounted) return;
+Navigator.pop(context);
+await StudentPushService.instance.unregisterOnLogout();
+widget.onLogout!();
                     },
                   ),
                 ),
@@ -750,7 +757,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
     );
   }
 
-  // 🌟 2. Attach the dynamic refresh key to perfectly refresh real-time data!
+  // Attach the dynamic refresh key to refresh real-time data
   Widget _studentSection(String sectionKey, int initialTab) {
     final profile = ProfileScreen(
       key: ValueKey('$sectionKey-$_refreshKey'),
@@ -796,7 +803,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
     );
   }
 
-  // 🌟 3. Tell Flutter to instantly refresh data upon returning from checkout
+  // Tell Flutter to refresh data upon returning from checkout
   Future<void> _openCreateBooking() async {
     await Navigator.push<void>(
       context,
