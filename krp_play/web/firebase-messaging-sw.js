@@ -10,6 +10,19 @@
 //
 // See https://firebase.google.com/docs/cloud-messaging/flutter/receive#web
 
+// Only handle notifications created explicitly while the page is foregrounded.
+self.addEventListener('notificationclick', event => {
+  if (!event.notification.data?.krpForeground) return;
+  event.stopImmediatePropagation();
+  event.notification.close();
+  event.waitUntil((async () => {
+    const pages = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
+    const page = pages.find(p => new URL(p.url).origin === self.location.origin);
+    if (page) await page.focus();
+    else await self.clients.openWindow('/');
+  })());
+});
+
 importScripts('https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/13.4.0/firebase-messaging-compat.js');
 

@@ -368,20 +368,25 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 14),
-          DropdownButtonFormField(
-            value: _reportCategory,
-            decoration: const InputDecoration(
-              labelText: 'Report category',
-              border: OutlineInputBorder(),
-            ),
-            items: _ProfileSectionsState._categories
-                .map(
-                  (value) => DropdownMenuItem(value: value, child: Text(value)),
-                )
-                .toList(),
-            onChanged: (value) => setState(
-              () => _reportCategory = value?.toString() ?? _reportCategory,
-            ),
+          const Text('Report category',
+            style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          // Inline single selection: no popup route to interfere with navigation.
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final category in _ProfileSectionsState._categories)
+                ChoiceChip(
+                  key: ValueKey('report-category-$category'),
+                  label: Text(category),
+                  selected: _reportCategory == category,
+                  onSelected: _isSubmittingReport ? null : (selected) {
+                    if (!selected || !mounted) return;
+                    setState(() => _reportCategory = category);
+                  },
+                ),
+            ],
           ),
           const SizedBox(height: 12),
           ListTile(
