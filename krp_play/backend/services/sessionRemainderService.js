@@ -142,16 +142,36 @@ async function processBookingReminder({
   sessionTime,
   tokens = [],
 }) {
- const { error: insertError } = await supabase
-  .from('notifications')
-  .insert({
-    booking_id: booking.id,
-    user_id: booking.user_id,
-    notification_type: 'reminder_30m',
-    title: `Session starting in ${REMINDER_LEAD_MINUTES} min`,
-    message: `${facilityName} (${sessionTime})`,
-    is_read: false,
-  });
+  // 1. 发送前再次查数据库，确认这笔 booking 还没有被取消或退款
+  const { data: latestBooking, error: checkError } = await supabase
+    .from('bookings')
+    .select('id, status')
+    .eq('id', booking.id)
+    .maybeSingle();
+
+  if (checkError) {
+    console.warn('[ReminderService] Failed to verify booking status:', checkError.message);
+    return { skipped: true, reason: 'status_check_failed', push: { sent: 0 }, email: { sent: false } };
+  }
+
+  const currentStatus = String(latestBooking?.status || '').toLowerCase();
+  const blockedStatuses = new Set(['cancelled', 'canceled', 'refunded', 'rejected', 'expired']);
+  if (!latestBooking || blockedStatuses.has(currentStatus)) {
+    console.log(`[ReminderService] Skipped reminder for booking ${booking.id} (status=${currentStatus || 'missing'})`);
+    return { skipped: true, reason: currentStatus || 'missing', push: { sent: 0 }, email: { sent: false } };
+  }
+
+  // 2. 确认仍然有效后，再插入 notifications 并发送推送/邮件
+  const { error: insertError } = await supabase
+    .from('notifications')
+    .insert({
+      booking_id: booking.id,
+      user_id: booking.user_id,
+      notification_type: 'reminder_30m',
+      title: `Session starting in ${REMINDER_LEAD_MINUTES} min`,
+      message: `${facilityName} (${sessionTime})`,
+      is_read: false,
+    });
 
   if (insertError) {
     // Unique constraint violation means this reminder was already sent
