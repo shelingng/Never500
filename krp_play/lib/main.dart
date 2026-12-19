@@ -3,11 +3,11 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:web/web.dart' as web;
 import 'firebase_options.dart';
 import 'models/payment_result.dart';
 import 'models/student_category.dart';
 import 'platform/app_url.dart';
+import 'platform/foreground_push.dart' show showBrowserNotification;
 import 'screens/admin/admin_dashboard.dart';
 import 'screens/facility_info_screen.dart';
 import 'screens/login_screen.dart';
@@ -53,12 +53,7 @@ void setupForegroundNotificationListener() {
     );
 
     // 2. 前台开着网页时，也直接弹出右下角 Chrome 系统横幅
-    if (kIsWeb && web.Notification.permission == 'granted') {
-      web.Notification(
-        title,
-        web.NotificationOptions(body: body),
-      );
-    }
+    showBrowserNotification(title, body);
   });
 }
 

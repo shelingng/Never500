@@ -11,7 +11,6 @@ import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
-import 'admin/admin_inbox.dart';
 import 'student_inbox.dart';
 
 class FacilityInfoScreen extends StatefulWidget {
