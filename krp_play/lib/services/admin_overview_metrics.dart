@@ -31,12 +31,53 @@ bool overviewInPeriod(Object? value, DateTime now, String period) {
   return diff >= 0 && diff < days;
 }
 
-Object? _bookingDate(Map row) {
+String overviewDateLabel(Object? value) {
+  final day = _day(value);
+  return day == null ? 'Unavailable' : day.toIso8601String().split('T').first;
+}
+
+Object? overviewSessionDate(Map row) {
   final payload = row['checkout_payload'];
   final first = payload is List && payload.isNotEmpty && payload.first is Map
       ? payload.first as Map
       : const {};
-  return row['booking_date'] ?? first['booking_date'] ?? first['date'] ?? row['created_at'];
+  return row['booking_date'] ?? first['booking_date'] ?? first['date'];
+}
+
+// A legacy row may only have its creation date. Never label it as a session.
+Object? _bookingDate(Map row) => overviewSessionDate(row) ?? row['created_at'];
+
+String overviewBookingLabel(Map row) {
+  final session = overviewSessionDate(row);
+  return session == null
+      ? 'Created · ${overviewDateLabel(row['created_at'])}'
+      : 'Booking date · ${overviewDateLabel(session)}';
+}
+
+// Each row represents a payment attempt, not a unique reservation. Amounts
+// without an explicit currency are never added to the MYR total.
+List<({String reference, String gateway, String date})> overviewMissingCurrency(
+  Iterable<Map> bookings,
+  String period,
+  DateTime now,
+) {
+  final result = <({String reference, String gateway, String date})>[];
+  for (final row in bookings) {
+    final payments = row['payments'];
+    if (row['is_demo'] == true || payments is! List) continue;
+    for (final payment in payments.whereType<Map>()) {
+      if (_status(payment['status']) != 'paid' ||
+          (payment['currency'] ?? '').toString().trim().isNotEmpty ||
+          !overviewInPeriod(payment['paid_at'], now, period)) continue;
+      result.add((
+        reference: (row['booking_reference'] ?? row['id'] ?? 'Unknown').toString(),
+        gateway: (payment['payment_gateway'] ?? 'Unknown').toString(),
+        date: overviewDateLabel(payment['paid_at']),
+      ));
+    }
+  }
+  result.sort((a, b) => b.date.compareTo(a.date));
+  return result;
 }
 
 bool overviewActive(Map row) =>
@@ -49,7 +90,7 @@ bool overviewBooking(Map row) =>
 // Only a persisted, matching paid payment contributes to gross revenue.
 // Count a booking at most once, even when it has multiple payment attempts.
 Map? overviewPayment(Map row) {
-  if (row['is_demo'] == true) return null;
+  if (!overviewBooking(row)) return null;
   final total = _cents(row['total_amount']);
   final payments = row['payments'];
   if (total == null || total <= 0 || payments is! List) return null;
@@ -57,7 +98,7 @@ Map? overviewPayment(Map row) {
     if (_status(p['status']) != 'paid' ||
         _cents(p['amount']) != total ||
         _day(p['paid_at']) == null ||
-        (p['currency']?.toString().toUpperCase() ?? '') != 'MYR') return false;
+        (p['currency']?.toString().trim().toUpperCase() ?? '') != 'MYR') return false;
     if (_status(p['payment_gateway']) == 'hitpay') {
       final request = p['hitpay_payment_request_id']?.toString().trim() ?? '';
       final charge = p['transaction_reference']?.toString().trim() ?? '';

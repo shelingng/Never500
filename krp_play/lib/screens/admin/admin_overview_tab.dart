@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import '../../services/admin_overview_metrics.dart';
 import 'admin_metric_card.dart';
 import 'refunds.dart';
@@ -27,10 +28,15 @@ class AdminOverviewTab extends StatefulWidget {
   State<AdminOverviewTab> createState() => _AdminOverviewTabState();
 }
 
-class _AdminOverviewTabState extends State<AdminOverviewTab> {
+class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBindingObserver {
+  bool _visible = false;
+  bool _foreground = true;
+  bool get _active => mounted && _visible && _foreground;
+  String? _snapshot;
   final supabase = Supabase.instance.client;
   String _selectedView = 'Daily';
   bool _isLoading = true;
+  bool _hasSnapshot = false;
   bool _reading = false;
   bool _refreshAgain = false;
   String? _refreshError;
@@ -39,16 +45,16 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
   DateTime _statsAt = DateTime.now();
 
   void _queueRefresh() {
-    if (!mounted || _refreshTimer?.isActive == true) return;
-    _refreshTimer = Timer(const Duration(milliseconds: 400), () {
+    if (!_active || _refreshTimer?.isActive == true) return;
+    _refreshTimer = Timer(const Duration(milliseconds: 250), () {
       if (mounted) _fetchOverviewData();
     });
   }
 
   RealtimeChannel? _bookingSubscription;
 
-  List<dynamic> _recentReservations = [];
-  List<dynamic> _dashboardBookingRows = [];
+  List<Map> _recentReservations = [];
+  List<Map> _dashboardBookingRows = [];
 
   Map<String, Map<String, String>> _dashboardStats = {
     'Daily': {
@@ -77,13 +83,46 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
   @override
   void initState() {
     super.initState();
-    _fetchOverviewData();
+    WidgetsBinding.instance.addObserver(this);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
     _setupRealtime();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.of(context);
+    if (visible == _visible) return;
+    _visible = visible;
+    _syncPolling();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    _syncPolling();
+  }
+
+  void _syncPolling() {
+    _pollTimer?.cancel();
+    _refreshTimer?.cancel();
+    if (!_active) return;
+    _fetchOverviewData();
+    _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (_active && !_reading) _queueRefresh();
+    });
   }
 
   void _setupRealtime() {
     var channel = supabase.channel('admin-overview');
-    for (final table in ['bookings', 'payments', 'reports', 'refunds']) {
+    // Only these two tables currently publish events. Report alerts also
+    // trigger a refresh. Polling covers payment-only and refund-only changes.
+    for (final table in ['bookings', 'admin19_alerts']) {
       channel = channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
         schema: 'public',
@@ -91,13 +130,17 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
         callback: (_) => _queueRefresh(),
       );
     }
-    _bookingSubscription = channel.subscribe();
-    // Also refresh when a table is not in the Realtime publication.
-    _pollTimer = Timer.periodic(const Duration(seconds: 45), (_) => _queueRefresh());
+    _bookingSubscription = channel.subscribe((state, error) {
+      if (state == RealtimeSubscribeStatus.subscribed && _hasSnapshot) {
+        _queueRefresh();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _visible = false;
+    WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
     _pollTimer?.cancel();
     if (_bookingSubscription != null) {
@@ -106,28 +149,56 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
     super.dispose();
   }
 
+  Future<List<Map>> _readRows(String table, String fields) async {
+    const size = 250;
+    final rows = <Object, Map>{};
+    for (var offset = 0; mounted; offset += size) {
+      final base = supabase.from(table).select(fields);
+      final query = table == 'refunds' ? base.eq('status', 'failed') : base;
+      final page = await query
+          .order('id')
+          .range(offset, offset + size - 1)
+          .timeout(const Duration(seconds: 15));
+      for (final row in page) {
+        rows[row['id'] as Object] = row;
+      }
+      if (page.length < size) break;
+    }
+    return rows.values.toList();
+  }
+
   Future<void> _fetchOverviewData() async {
-    if (!mounted) return;
+    if (!_active) return;
     if (_reading) {
       _refreshAgain = true;
       return;
     }
+    _refreshTimer?.cancel();
     _reading = true;
     try {
-      final allBookingsResp = await supabase
-          .from('bookings')
-          .select('*, profiles!booking_user_id_fkey(full_name, matric_number), payments(status, amount, currency, paid_at, payment_gateway, transaction_reference, hitpay_payment_request_id)');
-      final allBookings = List<Map>.from(allBookingsResp);
-      final reports = List<Map>.from(await supabase
-          .from('reports').select('status, created_at'));
-      final failedRows = await supabase
-          .from('refunds').select('id').eq('status', 'failed');
+      final data = await Future.wait([
+        _readRows('bookings',
+            'id, booking_reference, facility_name, booking_date, start_time, '
+            'created_at, status, total_amount, is_demo, checkout_payload, '
+            'profiles!booking_user_id_fkey(full_name, matric_number), '
+            'payments(status, amount, currency, paid_at, payment_gateway, '
+            'transaction_reference, hitpay_payment_request_id)'),
+        _readRows('reports', 'id, status'),
+        _readRows('refunds', 'id'),
+      ]);
+      if (!mounted) return;
+      final allBookings = data[0];
+      final reports = data[1];
+      final failedRows = data[2];
+      final now = DateTime.now();
+      // Fetches complete together. Never publish a partially loaded dashboard.
+      final snapshot = jsonEncode([malaysiaDay(now).toIso8601String(), ...data]);
+      if (snapshot == _snapshot && _refreshError == null) return;
       allBookings.sort((a, b) {
         final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '') ?? DateTime(2000);
         final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '') ?? DateTime(2000);
         return dateB.compareTo(dateA);
       });
-      final now = DateTime.now();
       final stats = overviewStats(
         bookings: allBookings,
         reports: reports,
@@ -138,6 +209,8 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
       setState(() {
         _isLoading = false;
         _refreshError = null;
+        _hasSnapshot = true;
+        _snapshot = snapshot;
         _statsAt = now;
         _recentReservations = allBookings.where(overviewActive).take(4).toList();
         _dashboardBookingRows = allBookings;
@@ -145,7 +218,10 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
       });
     } catch (e) {
       debugPrint('Dashboard Error: $e');
-      if (mounted) setState(() => _refreshError = 'Could not refresh dashboard data. Pull down to retry.');
+      if (mounted && _refreshError == null) {
+        setState(() => _refreshError =
+            'Showing the last saved totals. Pull down to retry.');
+      }
     } finally {
       _reading = false;
       if (mounted && _isLoading) setState(() => _isLoading = false);
@@ -174,7 +250,19 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
       );
     }
 
+    if (!_hasSnapshot) {
+      return Center(
+        child: TextButton.icon(
+          onPressed: _fetchOverviewData,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Dashboard unavailable. Tap to retry.'),
+        ),
+      );
+    }
     final currentStats = _dashboardStats[_selectedView]!;
+    final window = _selectedView == 'Daily'
+        ? 'Today'
+        : _selectedView == 'Weekly' ? 'Last 7 days' : 'Last 30 days';
 
     return PullToRefresh(
       onRefresh: _fetchOverviewData,
@@ -213,9 +301,9 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Bookings, payments and requests at a glance.',
-            style: TextStyle(color: Colors.grey, fontSize: 14),
+          Text(
+            '$window · Malaysia time (UTC+8)',
+            style: const TextStyle(color: Color(0xFF52655C), fontSize: 14),
           ),
           if (_refreshError != null)
             Padding(
@@ -309,7 +397,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     const Color(0xFFE3F2FD),
                     '$_selectedView REVENUE'.toUpperCase(),
                     currentStats['revenue']!,
-                    'Gross paid amount by payment date',
+                    'MYR payments before refunds',
                   ),
                   _buildStatCard(
                     width,
@@ -327,7 +415,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     currentStats['reports']!,
                     currentStats['reports'] == '0'
                         ? 'Inbox clear'
-                        : 'Needs attention',
+                        : 'All dates',
                   ),
                   _buildStatCard(
                     width,
@@ -337,7 +425,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                     currentStats['failed']!,
                     currentStats['failed'] == '0'
                         ? 'No failures'
-                        : 'Action required',
+                        : 'All dates',
                   ),
                 ],
               );
@@ -425,10 +513,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                           b['facility_name'] ??
                           firstCartItem?['facility_name'] ??
                           'Facility Not Set';
-                      final String bDate =
-                          b['booking_date'] ??
-                          firstCartItem?['date'] ??
-                          'No Date';
+                      final String bDate = overviewDateLabel(overviewSessionDate(b));
 
                       String bTime = b['start_time'] ?? 'No Time';
                       if (b['start_time'] == null &&
@@ -514,8 +599,12 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
     final metric = title.contains('REVENUE')
         ? 'revenue'
         : title.contains('ACTIVE') ? 'active' : 'bookings';
+    final missing = overviewMissingCurrency(
+      _dashboardBookingRows, _selectedView, _statsAt,
+    );
+    final showExclusions = metric == 'revenue' && missing.isNotEmpty;
     final rows = _dashboardBookingRows.where((raw) =>
-        overviewMatches(raw as Map, metric, _selectedView, _statsAt)).toList();
+        overviewMatches(raw, metric, _selectedView, _statsAt)).toList();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -554,14 +643,51 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                 ),
                 const SizedBox(height: 14),
                 Expanded(
-                  child: rows.isEmpty
+                  child: rows.isEmpty && !showExclusions
                       ? const Center(child: Text('No matching reservations.'))
                       : ListView.separated(
-                          itemCount: rows.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 8),
+                          itemCount: rows.length + (showExclusions ? 1 : 0),
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
                           itemBuilder: (_, index) {
-                            final b = rows[index] as Map;
+                            if (showExclusions && index == 0) {
+                              return Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  icon: const Icon(Icons.info_outline, size: 18),
+                                  label: Text(
+                                    '${missing.length} paid ${missing.length == 1 ? 'record' : 'records'} '
+                                    'excluded · Currency unavailable',
+                                    style: const TextStyle(color: Color(0xFF315C4C)),
+                                  ),
+                                  onPressed: () => showModalBottomSheet<void>(
+                                    context: ctx,
+                                    showDragHandle: true,
+                                    builder: (_) => SafeArea(
+                                      child: ListView.builder(
+                                        itemCount: missing.length + 1,
+                                        itemBuilder: (_, index) {
+                                          if (index == 0) {
+                                            return const ListTile(
+                                              title: Text('Missing payment currency'),
+                                              subtitle: Text('Each row is a payment record. A booking '
+                                                  'can appear more than once. Verify the currency '
+                                                  'before including any amount in MYR revenue.'),
+                                            );
+                                          }
+                                          final item = missing[index - 1];
+                                          return ListTile(
+                                            title: Text(item.reference),
+                                            subtitle: Text('${item.gateway} · Paid ${item.date} MYT'),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            final b = rows[index - (showExclusions ? 1 : 0)];
+                            final payment = metric == 'revenue' ? overviewPayment(b) : null;
                             final profile = b['profiles'] is Map
                                 ? b['profiles'] as Map
                                 : <dynamic, dynamic>{};
@@ -591,25 +717,30 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> {
                                         .toString(),
                                   ),
                                   Text(
-                                    '${b['facility_name'] ?? 'See booking details'} · ${b['booking_date'] ?? ''}',
+                                    '${b['facility_name'] ?? 'See booking details'} · ${overviewBookingLabel(b)}',
                                     style: const TextStyle(
                                       fontSize: 12,
                                       color: Color(0xFF65756C),
                                     ),
                                   ),
+                                  if (payment != null)
+                                    Text(
+                                      'Payment date · ${overviewDateLabel(payment['paid_at'])} MYT',
+                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                    ),
                                   const SizedBox(height: 8),
                                   Wrap(
                                     spacing: 12,
                                     runSpacing: 4,
                                     children: [
                                       Text(
-                                        'RM${(num.tryParse((b['total_amount'] ?? b['amount'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}',
+                                        'RM${(num.tryParse((payment?['amount'] ?? b['total_amount'] ?? b['amount'] ?? 0).toString()) ?? 0).toStringAsFixed(2)}',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w700,
                                         ),
                                       ),
                                       Text(
-                                        (b['status'] ?? '').toString(),
+                                        "Booking · ${b['status'] ?? ''}",
                                         style: const TextStyle(
                                           color: Color(0xFF65756C),
                                         ),

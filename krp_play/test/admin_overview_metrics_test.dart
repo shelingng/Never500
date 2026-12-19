@@ -56,4 +56,80 @@ void main() {
     expect(overviewActive(manual), true);
     expect(overviewRevenue([manual]), 'RM 0.00');
   });
+
+  test('gross receipts preserve paid refunds and exclude pending attempts', () {
+    final result = overviewStats(
+      bookings: [
+        {...booking, 'status': 'Refunded'},
+        {...booking, 'status': 'pending_payment',
+          'payments': [{...paid, 'status': 'pending'}]},
+      ],
+      reports: [],
+      failedRefunds: 0,
+      now: now,
+    );
+    expect(result['Daily']!['revenue'], 'RM 6.50');
+    expect(result['Daily']!['active'], '0');
+    expect(result['Daily']!['bookings'], '2');
+  });
+
+  test('payment and session dates remain independent across KL midnight', () {
+    final row = {...booking, 'booking_date': '2026-12-22'};
+    expect(overviewDateLabel(overviewPayment(row)?['paid_at']), '2026-12-18');
+    expect(overviewBookingLabel(row), 'Booking date · 2026-12-22');
+    expect(overviewDateLabel('2026-12-17T15:59:59Z'), '2026-12-17');
+    expect(overviewDateLabel(null), 'Unavailable');
+  });
+
+  test('legacy booking uses cart date and never mislabels creation', () {
+    final row = {
+      'created_at': '2026-12-17T16:10:00Z',
+      'checkout_payload': [{'booking_date': '2026-12-20'}],
+    };
+    expect(overviewBookingLabel(row), 'Booking date · 2026-12-20');
+    expect(overviewMatches(row, 'bookings', 'Daily', now), isFalse);
+    expect(overviewBookingLabel({'created_at': row['created_at']}),
+        'Created · 2026-12-18');
+  });
+
+  test('legacy paid attempts without currency stay separate from MYR', () {
+    final legacy = <String, dynamic>{
+      ...paid, 'payment_gateway': 'billplz', 'currency': null,
+    };
+    final row = {
+      ...booking, 'booking_reference': 'KRP-TEST',
+      'payments': [legacy, {...legacy, 'currency': ' '},
+        {...legacy, 'status': 'pending'}, {...legacy, 'currency': 'USD'}],
+    };
+    expect(overviewRevenue([row]), 'RM 0.00');
+    final records = overviewMissingCurrency([row], 'Daily', now);
+    expect(records, hasLength(2));
+    expect(records.first.reference, 'KRP-TEST');
+    expect(records.first.gateway, 'billplz');
+    expect(records.first.date, '2026-12-18');
+    expect(overviewMissingCurrency([{...row, 'is_demo': true}], 'Daily', now),
+        isEmpty);
+  });
+
+  test('correcting a currency removes its warning and counts one payment', () {
+    final row = {...booking, 'payments': [paid, {...paid, 'currency': ' myr '}]};
+    expect(overviewRevenue([row]), 'RM 6.50');
+    expect(overviewMissingCurrency([row], 'Daily', now), isEmpty);
+  });
+
+  test('closed placeholders cannot become receipts when currency is added', () {
+    final row = {...booking, 'status': 'Closed (Maintenance)'};
+    expect(overviewRevenue([row]), 'RM 0.00');
+    expect(overviewMatches(row, 'revenue', 'Daily', now), isFalse);
+  });
+
+  test('missing currency counts follow the selected payment window', () {
+    final row = {
+      ...booking,
+      'payments': [{...paid, 'currency': '', 'paid_at': '2026-12-11T16:00:00Z'}],
+    };
+    expect(overviewMissingCurrency([row], 'Daily', now), isEmpty);
+    expect(overviewMissingCurrency([row], 'Weekly', now), hasLength(1));
+    expect(overviewMissingCurrency([row], 'Monthly', now), hasLength(1));
+  });
 }

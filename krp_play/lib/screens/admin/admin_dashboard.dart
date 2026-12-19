@@ -309,7 +309,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       ),
       body: IndexedStack(
         index: _currentIndex,
-        children: List<Widget>.of(_pages),
+        children: [
+          TickerMode(enabled: _currentIndex == 0, child: _pages.first),
+          ..._pages.skip(1),
+        ],
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
