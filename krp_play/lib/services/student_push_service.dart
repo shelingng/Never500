@@ -39,8 +39,6 @@ class StudentPushService {
     }
 
     final token = await messaging.getToken(vapidKey: kIsWeb ? _vapidKey : null);
-    debugPrint('FCM TOKEN: $token');
-if (token == null || token.isEmpty) return;
     if (token == null || token.isEmpty) return;
 
     await _syncToken(token);
