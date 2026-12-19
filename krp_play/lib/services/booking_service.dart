@@ -293,7 +293,7 @@ class BookingService {
   }
 
   static const _bookingItems =
-      'booking_items(price, status, '
+      'booking_items(id, price, status, '
       'time_slots(slot_date, start_time, end_time, facilities(name)))';
   static const _hitpayPayments =
       'payments(status, payment_method, payment_gateway, paid_at, '
@@ -332,23 +332,33 @@ class BookingService {
     final rows = await _loadMyOrderRows(user.id);
     // SCRUM-32: refunds are extra detail. If they cannot be read, the bookings
     // are still shown; the Refund status tab reports its own errors.
+    var refundReadFailed = false;
     final refunds = <String, List<JsonMap>>{};
     try {
       final refundRows = await _supabase
           .from('refunds')
           .select(
-            'booking_id, amount, status, reason, created_at, completed_at, '
+            'booking_id, booking_item_id, amount, status, reason, created_at, completed_at, '
             'bookings!inner(user_id)',
           )
-          .eq('bookings.user_id', user.id);
+          .eq('bookings.user_id', user.id)
+          .order('created_at', ascending: false);
       for (final r in refundRows) {
         refunds.putIfAbsent(r['booking_id'].toString(), () => []).add(r);
       }
-    } catch (_) {}
+    } catch (_) {
+      // Keep the order visible, but distinguish unavailable from no refunds.
+      refunds.clear();
+      refundReadFailed = true;
+    }
+    if (_supabase.auth.currentUser?.id != user.id) {
+      throw StateError('Account changed while loading booking history.');
+    }
     return [
       for (final row in rows)
         BookingOrder.fromRow({
           ...JsonMap.from(row as Map),
+          'refund_read_failed': refundReadFailed,
           'refunds': refunds[row['id'].toString()] ?? const [],
         }),
     ];

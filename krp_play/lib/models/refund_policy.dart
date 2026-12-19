@@ -55,6 +55,7 @@ bool isBookingFullyRefunded({
 
 /// One refund of an order, as shown on the student's booking card.
 class OrderRefund {
+  final String? itemId;
   final num amount;
   final String status; // awaiting_action | processing | refunded | failed
   final String reason;
@@ -62,6 +63,7 @@ class OrderRefund {
   final DateTime? completedAt;
 
   const OrderRefund({
+    this.itemId,
     required this.amount,
     required this.status,
     this.reason = '',
@@ -70,6 +72,7 @@ class OrderRefund {
   });
 
   factory OrderRefund.fromRow(Map<String, dynamic> row) => OrderRefund(
+    itemId: row['booking_item_id']?.toString(),
     amount: num.tryParse(row['amount']?.toString() ?? '') ?? 0,
     status: (row['status'] ?? '').toString().trim().toLowerCase(),
     reason: (row['reason'] ?? '').toString().trim(),
