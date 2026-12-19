@@ -9,6 +9,24 @@ import '../../platform/foreground_push.dart';
 
 typedef Alert = Map<String,dynamic>;
 
+// Keep a session baseline even if a reconnect briefly returns a partial list.
+class InboxChanges {
+  final _seen = <Object>{};
+  bool _initialized = false;
+
+  List<Alert> accept(Iterable<Alert> snapshot) {
+    final fresh = <Alert>[];
+    for (final row in snapshot) {
+      final id = row['id'];
+      if (id != null && _seen.add(id) && _initialized && row['is_read'] == false) {
+        fresh.add(row);
+      }
+    }
+    _initialized = true;
+    return fresh;
+  }
+}
+
 class AdminInbox extends StatefulWidget {
   final void Function(String,String) open;
   final bool preview;
@@ -28,6 +46,7 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
   Timer? timer;
   RealtimeChannel? channel;
   bool signingOut=false;
+  final _changes = InboxChanges();
   bool ready=false,loading=false,again=false,disposed=false;
   StreamSubscription<String>? refresh;
   ModalBottomSheetRoute<void>? _sheetRoute;
@@ -182,10 +201,11 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
         next.addAll(page.where((r)=>widget.student == (r['kind']=='refund_cancelled')));
         if(page.length<200)break;
       }
-      final old=rows.value.map((r)=>r['id']).toSet();
       final unique={for(final r in next) r['id']:r}.values.toList();
-      final fresh=unique.where((r)=>!old.contains(r['id'])&&r['is_read']==false);
-      if(ready && fresh.isNotEmpty)popup(fresh.first);
+      final fresh = _changes.accept(unique);
+      for (final row in fresh.reversed) {
+        popup(row);
+      }
       rows.value=unique;
       status.value='';
       ready=true;

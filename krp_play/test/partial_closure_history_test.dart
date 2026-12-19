@@ -25,6 +25,35 @@ Map<String, dynamic> row() => {
 };
 
 void main() {
+  test('match refunds by saved item id, independent of order and price', () {
+    final data = row();
+    final items = data['booking_items'] as List;
+    items.first['id'] = 'kept';
+    items.last['id'] = 'closed';
+    data['booking_items'] = items.reversed.toList();
+    data['refunds'] = [
+      {'booking_item_id': 'closed', 'amount': 6, 'status': 'processing',
+       'reason': 'Maintenance'},
+      {'amount': 12, 'status': 'refunded'},
+      {'booking_item_id': 'unknown', 'amount': 6, 'status': 'failed'},
+    ];
+    final order = BookingOrder.fromRow(data);
+    final refund = order.refunds.first;
+    expect(order.affectedSession(refund)?.startTime, '22:00:00');
+    expect(refund.why, 'Maintenance');
+    expect(refund.status, 'processing');
+    expect(refund.amount, 6);
+    expect(order.affectedSession(order.refunds[1]), isNull);
+    expect(order.affectedSession(order.refunds[2]), isNull);
+    expect(order.refundReadFailed, isFalse);
+  });
+
+  test('unavailable refunds do not hide the saved sessions', () {
+    final order = BookingOrder.fromRow(row()..['refund_read_failed'] = true);
+    expect(order.refundReadFailed, isTrue);
+    expect(order.sessions, hasLength(2));
+  });
+
   test(
     'partial closure preserves original total and individual session status',
     () {

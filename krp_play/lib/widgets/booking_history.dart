@@ -547,8 +547,10 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                     // Sessions.
                     for (final session in order.sessions)
                       _sessionRow(session, showFacility: facilities.length > 1),
+                    if (order.refundReadFailed)
+                      const Text('Refund updates unavailable. Refresh to retry.'),
                     for (final refund in order.refunds)
-                      _refundNotice(refund, now),
+                      _refundNotice(refund, now, order.affectedSession(refund)),
                     if (order.holdActiveAt(now)) _holdNotice(order),
                     const SizedBox(height: 6),
                     const Divider(height: 18, color: _divider),
@@ -620,7 +622,11 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
   }
 
   /// Says why the session was cancelled and what happens to the money.
-  Widget _refundNotice(OrderRefund refund, DateTime now) {
+  Widget _refundNotice(
+    OrderRefund refund,
+    DateTime now,
+    OrderSession? session,
+  ) {
     final (background, color, icon) = refund.isRefunded
         ? (
             const Color(0xFFE7F0FA),
@@ -663,6 +669,13 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                   ),
                 ),
                 for (final line in [
+                  if (session != null)
+                    '${session.facilityName} · ${formatKlDate(session.date)} · ${session.interval}'
+                  else if (refund.itemId != null)
+                    'Session details unavailable'
+                  else
+                    'Booking refund',
+                  'Status · ${refund.status.replaceAll('_', ' ')}',
                   refund.why,
                   refund.nextStep(
                     now,

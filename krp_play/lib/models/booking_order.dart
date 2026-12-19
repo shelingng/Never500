@@ -79,6 +79,7 @@ DateTime _klToUtc(DateTime date, String dbTime) {
 }
 
 class OrderSession {
+  final String? itemId;
   final String facilityName;
   final DateTime date; // KL calendar date
   final String startTime; // database time, KL wall clock
@@ -87,6 +88,7 @@ class OrderSession {
   final String status;
 
   const OrderSession({
+    this.itemId,
     required this.facilityName,
     required this.date,
     required this.startTime,
@@ -165,6 +167,16 @@ class BookingOrder {
   final List<OrderSession> sessions; // sorted by start time
   final List<OrderPayment> payments;
   final List<OrderRefund> refunds;
+  final bool refundReadFailed;
+
+  OrderSession? affectedSession(OrderRefund refund) {
+    final id = refund.itemId;
+    if (id == null || id.isEmpty) return null;
+    for (final session in sessions) {
+      if (session.itemId == id) return session;
+    }
+    return null;
+  }
 
   const BookingOrder({
     required this.id,
@@ -176,6 +188,7 @@ class BookingOrder {
     this.isDemo = false,
     required this.sessions,
     required this.payments,
+    this.refundReadFailed = false,
     this.refunds = const [],
   });
 
@@ -191,6 +204,7 @@ class BookingOrder {
       if (slot == null || date == null) continue;
       sessions.add(
         OrderSession(
+          itemId: item['id']?.toString(),
           facilityName:
               (slot['facilities'] as Map?)?['name']?.toString() ?? 'Facility',
           date: date,
@@ -248,6 +262,7 @@ class BookingOrder {
       isDemo: row['is_demo'] == true,
       sessions: sessions,
       payments: payments,
+      refundReadFailed: row['refund_read_failed'] == true,
       refunds: [
         for (final raw in (row['refunds'] as List? ?? const []))
           OrderRefund.fromRow(Map<String, dynamic>.from(raw as Map)),
