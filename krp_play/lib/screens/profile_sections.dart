@@ -93,7 +93,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid != null) {
       _reportsChannel = Supabase.instance.client
-          .channel('student-reports-$uid')
+          // Own name per screen: the app keeps several of these screens open
+          // at once, and channels with the same name knock each other out.
+          .channel('student-reports-$uid-${identityHashCode(this)}')
           .onPostgresChanges(
             event: PostgresChangeEvent.update,
             schema: 'public',
