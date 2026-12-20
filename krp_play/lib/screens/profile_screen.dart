@@ -8,9 +8,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/booking.dart';
 import '../models/booking_order.dart';
 import '../models/refund_policy.dart';
+import '../models/profile_edit.dart';
 import '../models/student_category.dart';
 import '../models/student_report.dart';
 import '../services/booking_service.dart';
+import '../services/auth_service.dart'; // SCRUM-36
 import '../widgets/booking_history.dart';
 import '../widgets/pull_to_refresh.dart';
 import '../widgets/refund_card.dart';
@@ -480,38 +482,79 @@ class _ProfileScreenState extends _ProfileSectionsState {
           ),
   );
 
+  bool _savingProfile = false;
+
+  /// SCRUM-36: save to the database, then change the password if one was
+  /// typed. Each message says what really happened.
   void _saveProfile() async {
+    if (_savingProfile) return;
     if (!_verified) {
       _message('Please confirm your information first.');
       return;
-    } else if (_password.text.isNotEmpty && _password.text != _confirm.text) {
-      _message('Passwords do not match.');
+    }
+    final changePassword = _password.text.isNotEmpty || _confirm.text.isNotEmpty;
+    final problem =
+        validateProfile(
+          fullName: _name.text,
+          contact: _contact.text,
+          matric: _matric.text,
+        ) ??
+        (changePassword
+            ? validateNewPassword(_password.text, _confirm.text)
+            : null);
+    if (problem != null) {
+      _message(problem);
       return;
     }
 
+    setState(() => _savingProfile = true);
+    final auth = AuthService();
     try {
-      final supabase = Supabase.instance.client;
-      final user = supabase.auth.currentUser;
+      final saved = await auth.updateProfile(
+        fullName: _name.text,
+        contact: _contact.text,
+        matric: _matric.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _name.text = (saved['full_name'] ?? '').toString();
+        _contact.text = (saved['phone_number'] ?? '').toString();
+        _matric.text = (saved['matric_number'] ?? '').toString();
+      });
+    } catch (e) {
+      debugPrint('Profile save failed: ${AuthService.logSummary(e)}');
+      if (mounted) {
+        setState(() => _savingProfile = false);
+        _message(AuthService.messageForError(e));
+      }
+      return;
+    }
 
-      if (user == null) {
-        _message('No active user found. Please log in again.');
+    if (changePassword) {
+      try {
+        await auth.updatePassword(_password.text, _confirm.text);
+      } catch (e) {
+        debugPrint('Password change failed: ${AuthService.logSummary(e)}');
+        if (mounted) {
+          setState(() => _savingProfile = false);
+          _message(
+            'Profile saved, but the password was not changed: '
+            '${AuthService.messageForError(e)}',
+          );
+        }
         return;
       }
-
-      await supabase
-          .from('profiles')
-          .update({
-            'full_name': _name.text.trim(),
-            'phone_number': _contact.text.trim(),
-            'matric_number': _matric.text.trim(),
-          })
-          .eq('id', user.id);
-
-      setState(() => _editing = false);
-      _message('Profile updated successfully in database!');
-    } catch (e) {
-      _message('Error updating profile: $e');
     }
+
+    if (!mounted) return;
+    setState(() {
+      _savingProfile = false;
+      _editing = false;
+      _verified = false;
+      _password.clear();
+      _confirm.clear();
+    });
+    _message(changePassword ? 'Profile and password saved.' : 'Profile saved.');
   }
 
   Widget _input(

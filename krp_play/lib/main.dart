@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'firebase_options.dart';
 import 'models/payment_result.dart';
+import 'models/profile_edit.dart';
 import 'models/student_category.dart';
 import 'platform/app_url.dart';
 import 'platform/foreground_push.dart' show showBrowserNotification;
@@ -12,12 +15,17 @@ import 'screens/admin/admin_dashboard.dart';
 import 'screens/facility_info_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/payment_result_screen.dart';
+import 'screens/reset_password_screen.dart';
 import 'services/auth_service.dart';
 import 'services/payment_return_store.dart';
 
 /// Booking id read from the browser address before Flutter's navigator runs.
 /// The navigator rewrites an unknown path to `/`, so this has to be captured first.
 String? launchPaymentBookingId;
+
+/// SCRUM-36: message for a password reset link that came back expired or
+/// invalid, read from the address before Supabase handles it.
+String? launchAuthLinkError;
 
 final GlobalKey<ScaffoldMessengerState> rootMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -60,6 +68,7 @@ void setupForegroundNotificationListener() {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   configureAppUrl();
+  launchAuthLinkError = passwordResetLinkError(currentAppUri());
   final returned = paymentReturnBookingId(currentAppUri());
   if (returned != null) {
     launchPaymentBookingId = returned;
@@ -126,6 +135,31 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Future<dynamic>? _profileFuture;
   bool _paymentReturnHandled = false;
 
+  // SCRUM-36: a reset link signed the user in; ask for a new password first.
+  bool _recoveringPassword = false;
+  StreamSubscription<AuthState>? _recoverySub;
+
+  @override
+  void initState() {
+    super.initState();
+    _recoverySub = Supabase.instance.client.auth.onAuthStateChange.listen(
+      (state) {
+        if (state.event == AuthChangeEvent.passwordRecovery && mounted) {
+          setState(() => _recoveringPassword = true);
+        } else if (state.event == AuthChangeEvent.signedOut && mounted) {
+          setState(() => _recoveringPassword = false);
+        }
+      },
+      onError: (_) {}, // a bad link is shown on the sign-in screen instead
+    );
+  }
+
+  @override
+  void dispose() {
+    _recoverySub?.cancel();
+    super.dispose();
+  }
+
   String? get _paymentReturnBookingId {
     if (_paymentReturnHandled) return null;
     final routeName = ModalRoute.of(context)?.settings.name;
@@ -165,7 +199,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
         if (session == null) {
           _profileUserId = null;
           _profileFuture = null;
-          return const AuthScreen();
+          final linkError = launchAuthLinkError;
+          launchAuthLinkError = null; // show it once
+          return AuthScreen(linkError: linkError);
+        }
+
+        if (_recoveringPassword) {
+          return ResetPasswordScreen(
+            onDone: () => setState(() => _recoveringPassword = false),
+          );
         }
 
         // If session exists, fetch profile to determine role

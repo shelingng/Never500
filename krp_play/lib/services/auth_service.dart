@@ -1,5 +1,15 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../models/profile_edit.dart';
+
+/// SCRUM-36: a profile save that the app refused or that changed nothing.
+class ProfileSaveException implements Exception {
+  final String message;
+  const ProfileSaveException(this.message);
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   /// Tests pass their own [client]; the app uses the shared one.
   AuthService({SupabaseClient? client}) : _client = client;
@@ -39,9 +49,31 @@ class AuthService {
           return 'Registration is temporarily unavailable. Please try again later.';
         case 'email_address_invalid':
           return 'Please enter a valid email address.';
+        case 'same_password':
+          return 'Your new password must be different from the old one.';
+        case 'reauthentication_needed':
+        case 'session_not_found':
+        case 'session_expired':
+          return 'For your safety, please sign out and sign in again, '
+              'then change your password.';
+        case 'otp_expired':
+          return 'This password reset link has expired. Please request a new one.';
       }
     }
+    if (error is ProfileSaveException) return error.message;
     if (error is PostgrestException) {
+      if (error.message.contains('PROFILE_CONTACT_INVALID')) {
+        return 'Contact number must have 9 to 15 digits, with no letters.';
+      }
+      if (error.message.contains('PROFILE_NAME_INVALID')) {
+        return 'Please enter your full name (2 to $profileNameMax characters).';
+      }
+      if (error.message.contains('PROFILE_MATRIC_INVALID')) {
+        return 'Matric number can only have 4 to 20 letters and digits.';
+      }
+      if (error.code == '42501') {
+        return 'You can only change your name, contact and matric number.';
+      }
       if (error.code == '23505') {
         return 'These profile details are already in use. Check your matric number and email, or sign in to your existing account.';
       }
@@ -135,6 +167,61 @@ class AuthService {
   // Sign In
   signIn({required String email, required String password}) async {
     await _supabase.auth.signInWithPassword(email: email, password: password);
+  }
+
+  /// SCRUM-36: email a password reset link. [redirectTo] is where the link
+  /// opens the app (the web address of this app), or null for the default.
+  Future<void> sendPasswordReset(String email, {String? redirectTo}) async {
+    await _supabase.auth.resetPasswordForEmail(
+      email.trim(),
+      redirectTo: redirectTo,
+    );
+  }
+
+  /// SCRUM-36: set a new password for the signed-in user (also used after a
+  /// reset link signs the user in).
+  Future<void> updatePassword(String password, String confirm) async {
+    final problem = validateNewPassword(password, confirm);
+    if (problem != null) throw ProfileSaveException(problem);
+    await _supabase.auth.updateUser(UserAttributes(password: password));
+  }
+
+  /// SCRUM-36: save the fields a student may change, and return the row as
+  /// saved by the database. Throws if nothing was saved, so the app never
+  /// says "saved" when it was not.
+  Future<Map<String, dynamic>> updateProfile({
+    required String fullName,
+    required String contact,
+    required String matric,
+  }) async {
+    final problem = validateProfile(
+      fullName: fullName,
+      contact: contact,
+      matric: matric,
+    );
+    if (problem != null) throw ProfileSaveException(problem);
+    final user = _supabase.auth.currentUser;
+    if (user == null) {
+      throw const ProfileSaveException('Please sign in again to save your profile.');
+    }
+    final saved = await _supabase
+        .from('profiles')
+        .update(
+          profileUpdateValues(
+            fullName: fullName,
+            contact: contact,
+            matric: matric,
+          ),
+        )
+        .eq('id', user.id)
+        .select('full_name, phone_number, matric_number')
+        .maybeSingle();
+    if (saved == null) {
+      throw const ProfileSaveException(
+        'Your profile was not saved. Please sign in again and retry.',
+      );
+    }
+    return Map<String, dynamic>.from(saved);
   }
 
   // Sign Out
