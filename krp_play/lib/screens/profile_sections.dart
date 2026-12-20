@@ -737,7 +737,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         _showReport = false;
       });
     } catch (e) {
-      if (mounted) _message('Error submitting report: $e');
+      if (mounted) _message(reportSubmitError(e));
     } finally {
       if (mounted) setState(() => _isSubmittingReport = false);
     }
