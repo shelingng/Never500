@@ -593,23 +593,32 @@ class BookingService {
     if (category == 'Facility Problem') dbCategory = 'facility_problem';
     if (category == 'Account Issue') dbCategory = 'account_issue';
 
-    final inserted =
-        await _findReportByRequest(user.id, requestId) ??
-        await _supabase
+    final row = {
+      'report_reference': ref,
+      'user_id': user.id,
+      'related_booking_id': bookingId,
+      'category': dbCategory,
+      'is_refund_request': false,
+      'subject': finalSubject,
+      'description': description,
+      'status': 'submitted',
+      'client_request_id': ?requestId,
+    };
+    Future<JsonMap> save() => _supabase
         .from('reports')
-        .insert({
-          'report_reference': ref,
-          'user_id': user.id,
-          'related_booking_id': bookingId,
-          'category': dbCategory,
-          'is_refund_request': false,
-          'subject': finalSubject,
-          'description': description,
-          'status': 'submitted',
-          'client_request_id': ?requestId,
-        })
+        .insert(row)
         .select('id, report_reference')
         .single();
+
+    JsonMap inserted;
+    try {
+      inserted = await _findReportByRequest(user.id, requestId) ?? await save();
+    } catch (e) {
+      // SCRUM-57: database/report_photos.sql not run yet. Send as before.
+      if (!isMissingRequestIdColumn(e)) rethrow;
+      row.remove('client_request_id');
+      inserted = await save();
+    }
 
     final reportId = inserted['id']?.toString();
     if (reportId != null && photos.isNotEmpty) {

@@ -55,4 +55,22 @@ void main() {
     expect(e.message, contains('1 of 3 photos'));
     expect(e.message, contains('No second report'));
   });
+
+  test('a database without the retry-id column is recognised', () {
+    expect(
+      isMissingRequestIdColumn(
+        'PostgrestException(message: column reports.client_request_id does not exist, code: 42703)',
+      ),
+      isTrue,
+    );
+    expect(
+      isMissingRequestIdColumn(
+        "PostgrestException(message: Could not find the 'client_request_id' column of 'reports' in the schema cache, code: PGRST204)",
+      ),
+      isTrue,
+    );
+    // Other errors are still shown, never hidden.
+    expect(isMissingRequestIdColumn('REPORT_TITLE_INVALID'), isFalse);
+    expect(isMissingRequestIdColumn('row-level security'), isFalse);
+  });
 }

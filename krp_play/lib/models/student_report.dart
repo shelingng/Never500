@@ -107,3 +107,15 @@ String newReportRequestId([Random? random]) {
   return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
       '${h.substring(16, 20)}-${h.substring(20)}';
 }
+
+/// SCRUM-57: true when the database has no `client_request_id` column yet
+/// (database/report_photos.sql not run). Reports are then sent as before,
+/// without the retry id, instead of failing.
+bool isMissingRequestIdColumn(Object error) {
+  final text = error.toString();
+  return text.contains('client_request_id') &&
+      (text.contains('42703') || // column does not exist
+          text.contains('PGRST204') || // column not in the API schema
+          text.toLowerCase().contains('does not exist') ||
+          text.toLowerCase().contains('could not find'));
+}
