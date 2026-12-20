@@ -1,12 +1,21 @@
 import 'package:flutter/material.dart';
 import '../models/student_category.dart';
 import '../services/auth_service.dart';
+import 'forgot_password_dialog.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.completeProfile = false, this.authService});
+  const AuthScreen({
+    super.key,
+    this.completeProfile = false,
+    this.authService,
+    this.linkError,
+  });
 
   final bool completeProfile;
+
+  /// SCRUM-36: shown when a password reset link was expired or invalid.
+  final String? linkError;
   final AuthService? authService;
 
   @override
@@ -41,6 +50,8 @@ class _AuthScreenState extends State<AuthScreen> {
       isSignup = true;
       emailController.text = Supabase.instance.client.auth.currentUser?.email ?? '';
       message = 'Your account exists, but your profile is incomplete. Please fill in your details and enter your existing password to continue.';
+    } else if (widget.linkError != null) {
+      message = widget.linkError!;
     }
   }
 
@@ -187,12 +198,24 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ],
                       if (!isSignup)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () => setState(() => showPassword = !showPassword),
-                            child: Text(showPassword ? 'Hide password' : 'Show password', style: TextStyle(color: primaryGreen)),
-                          ),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [
+                            TextButton(
+                              onPressed: isLoading
+                                  ? null
+                                  : () => showForgotPasswordDialog(
+                                      context,
+                                      _authService,
+                                      emailController.text,
+                                    ),
+                              child: Text('Forgot password?', style: TextStyle(color: primaryGreen)),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() => showPassword = !showPassword),
+                              child: Text(showPassword ? 'Hide password' : 'Show password', style: TextStyle(color: primaryGreen)),
+                            ),
+                          ],
                         ),
                       if (message.isNotEmpty) ...[
                         const SizedBox(height: 8),
