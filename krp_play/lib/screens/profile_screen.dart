@@ -9,6 +9,7 @@ import '../models/booking.dart';
 import '../models/booking_order.dart';
 import '../models/refund_policy.dart';
 import '../models/student_category.dart';
+import '../models/student_report.dart';
 import '../services/booking_service.dart';
 import '../widgets/booking_history.dart';
 import '../widgets/pull_to_refresh.dart';
