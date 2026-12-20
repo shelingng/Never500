@@ -266,6 +266,30 @@ void main() {
       expect(find.text('No upcoming bookings'), findsOneWidget);
     });
 
+    testWidgets('older concurrent refresh cannot overwrite latest history',
+        (tester) async {
+      final first = Completer<List<BookingOrder>>();
+      final second = Completer<List<BookingOrder>>();
+      final fake = HistoryFake(() => <BookingOrder>[]);
+      await pump(tester, fake);
+      await tester.pumpAndSettle();
+      final state = tester.state<BookingHistoryViewState>(
+          find.byType(BookingHistoryView));
+      fake.result = () => first.future;
+      final older = state.reload();
+      fake.result = () => second.future;
+      final newer = state.reload();
+      second.complete([order({...row(), 'booking_reference': 'NEW-ORDER'})]);
+      await newer;
+      await tester.pumpAndSettle();
+      expect(find.text('NEW-ORDER'), findsOneWidget);
+      first.complete([order({...row(), 'booking_reference': 'OLD-ORDER'})]);
+      await older;
+      await tester.pumpAndSettle();
+      expect(find.text('NEW-ORDER'), findsOneWidget);
+      expect(find.text('OLD-ORDER'), findsNothing);
+    });
+
     testWidgets('tabs filter by group and show empty messages', (tester) async {
       final fake = HistoryFake(
         () => [

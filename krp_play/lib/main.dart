@@ -43,8 +43,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
+final _foregroundMessageIds = <String>{};
+
 void setupForegroundNotificationListener() {
   FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    // The authenticated inbox owns admin19 alerts (both push and realtime).
+    if (message.data.containsKey('admin19')) return;
+    final id = message.messageId;
+    if (id != null && !_foregroundMessageIds.add(id)) return;
     final notification = message.notification;
     if (notification == null) return;
 
@@ -52,13 +58,17 @@ void setupForegroundNotificationListener() {
     final body = notification.body ?? '';
 
     // 1. 页面内弹出浮动提示条
-    rootMessengerKey.currentState?.showSnackBar(
+    final kind = message.data['kind'];
+    // Student inbox already pops saved booking/reminder notifications.
+    if (kind != 'booking' && kind != 'reminder_30m') {
+      rootMessengerKey.currentState?.showSnackBar(
       SnackBar(
         content: Text('$title\n$body'),
         duration: const Duration(seconds: 5),
         behavior: SnackBarBehavior.floating,
       ),
-    );
+      );
+    }
 
     // 2. 前台开着网页时，也直接弹出右下角 Chrome 系统横幅
     showBrowserNotification(title, body);

@@ -36,22 +36,50 @@ String overviewDateLabel(Object? value) {
   return day == null ? 'Unavailable' : day.toIso8601String().split('T').first;
 }
 
-Object? overviewSessionDate(Map row) {
-  final payload = row['checkout_payload'];
-  final first = payload is List && payload.isNotEmpty && payload.first is Map
-      ? payload.first as Map
-      : const {};
-  return row['booking_date'] ?? first['booking_date'] ?? first['date'];
+// Prefer persisted sessions. The checkout payload/top-level date are only
+// fallbacks for older/manual bookings without linked slot records.
+List<DateTime> overviewSessionDays(Map row, {bool activeOnly = false}) {
+  final items = row['booking_items'];
+  final persisted = <({DateTime day, bool active})>[];
+  if (items is List) {
+    for (final item in items.whereType<Map>()) {
+      final slot = item['time_slots'];
+      final day = _day(slot is Map ? slot['slot_date'] : null);
+      if (day == null) continue;
+      persisted.add((day: day, active: ['confirmed', 'paid', 'booked']
+          .contains(_status(item['status'] ?? row['status']))));
+    }
+  }
+  final days = <DateTime>{};
+  if (persisted.isNotEmpty) {
+    days.addAll(persisted.where((item) => !activeOnly || item.active)
+        .map((item) => item.day));
+  } else {
+    final payload = row['checkout_payload'];
+    if (payload is List) {
+      for (final item in payload.whereType<Map>()) {
+        final day = _day(item['booking_date'] ?? item['date']);
+        if (day != null) days.add(day);
+      }
+    }
+    final top = _day(row['booking_date']);
+    if (top != null) days.add(top);
+  }
+  return days.toList()..sort();
 }
 
-// A legacy row may only have its creation date. Never label it as a session.
-Object? _bookingDate(Map row) => overviewSessionDate(row) ?? row['created_at'];
+Object? overviewSessionDate(Map row) {
+  final days = overviewSessionDays(row);
+  return days.isEmpty ? null : days.first.toIso8601String().split('T').first;
+}
 
 String overviewBookingLabel(Map row) {
-  final session = overviewSessionDate(row);
-  return session == null
-      ? 'Created · ${overviewDateLabel(row['created_at'])}'
-      : 'Booking date · ${overviewDateLabel(session)}';
+  final days = overviewSessionDays(row);
+  if (days.isEmpty) return 'Created · ${overviewDateLabel(row['created_at'])}';
+  String label(DateTime day) => day.toIso8601String().split('T').first;
+  return days.length == 1
+      ? 'Booking date · ${label(days.first)}'
+      : 'Booking dates · ${days.map(label).join(', ')}';
 }
 
 // Each row represents a payment attempt, not a unique reservation. Amounts
@@ -116,9 +144,18 @@ bool overviewMatches(Map row, String metric, String period, DateTime now) {
     final payment = overviewPayment(row);
     return payment != null && overviewInPeriod(payment['paid_at'], now, period);
   }
-  return overviewBooking(row) &&
-      (metric != 'active' || overviewActive(row)) &&
-      overviewInPeriod(_bookingDate(row), now, period);
+  if (!overviewBooking(row) || (metric == 'active' && !overviewActive(row))) {
+    return false;
+  }
+  final dates = overviewSessionDays(row, activeOnly: metric == 'active');
+  if (dates.isNotEmpty) {
+    // Count each order once per selected period, regardless of session count.
+    return dates.any((day) => overviewInPeriod(
+        day.toIso8601String().split('T').first, now, period));
+  }
+  // Do not count an order as active when all persisted sessions are cancelled.
+  if (overviewSessionDays(row).isNotEmpty) return false;
+  return overviewInPeriod(row['created_at'], now, period);
 }
 
 String overviewRevenue(Iterable<Map> rows) {

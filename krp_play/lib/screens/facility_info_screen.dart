@@ -542,11 +542,15 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                       style: TextStyle(color: Color(0xFFFF6B6B)),
                     ),
                     onTap: () async {
-await _studentInbox.currentState?.disablePush();
-if (!mounted || !context.mounted) return;
-Navigator.pop(context);
-await StudentPushService.instance.unregisterOnLogout();
-widget.onLogout!();
+                      final inbox = _studentInbox.currentState;
+                      if (inbox != null) {
+                        await inbox.disablePush();
+                      } else {
+                        await StudentPushService.instance.unregisterOnLogout();
+                      }
+                      if (!mounted || !context.mounted) return;
+                      Navigator.pop(context);
+                      widget.onLogout!();
                     },
                   ),
                 ),

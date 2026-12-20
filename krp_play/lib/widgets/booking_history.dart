@@ -42,6 +42,7 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
   List<BookingOrder>? _orders;
   String? _error;
   bool _loading = true;
+  int _loadGeneration = 0;
   OrderGroup? _selected;
 
   /// Booking ids whose payment link is being fetched.
@@ -112,13 +113,15 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
   Future<void> reload() => _load(keepList: _orders != null);
 
   Future<void> _load({bool keepList = false}) async {
+    if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = !keepList;
       _error = null;
     });
     try {
       final orders = await _service.getMyOrders();
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _orders = orders;
         _loading = false;
@@ -129,8 +132,8 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
         );
       });
     } catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
       debugPrint('Booking history failed: $error');
-      if (!mounted) return;
       setState(() {
         _loading = false;
         _error =

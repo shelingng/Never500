@@ -180,6 +180,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
         _readRows('bookings',
             'id, booking_reference, facility_name, booking_date, start_time, '
             'created_at, status, total_amount, is_demo, checkout_payload, '
+            'booking_items(status, time_slots(slot_date)), '
             'profiles!booking_user_id_fkey(full_name, matric_number), '
             'payments(status, amount, currency, paid_at, payment_gateway, '
             'transaction_reference, hitpay_payment_request_id)'),
@@ -389,7 +390,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                     const Color(0xFFE8F5E9),
                     '$_selectedView BOOKINGS'.toUpperCase(),
                     currentStats['bookings']!,
-                    'Bookings by session date',
+                    'Orders with sessions in period',
                   ),
                   _buildStatCard(
                     width,
@@ -405,7 +406,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                     const Color(0xFFF3E5F5),
                     'ACTIVE RESERVATIONS',
                     currentStats['active']!,
-                    'Confirmed reservations by session date',
+                    'Confirmed orders with active sessions in period',
                   ),
                   _buildStatCard(
                     width,
@@ -513,7 +514,11 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                           b['facility_name'] ??
                           firstCartItem?['facility_name'] ??
                           'Facility Not Set';
-                      final String bDate = overviewDateLabel(overviewSessionDate(b));
+                      final sessionDays = overviewSessionDays(b);
+                       final String bDate = sessionDays.isEmpty
+                           ? 'Unavailable'
+                           : sessionDays.map((day) =>
+                               day.toIso8601String().split('T').first).join(', ');
 
                       String bTime = b['start_time'] ?? 'No Time';
                       if (b['start_time'] == null &&
