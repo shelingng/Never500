@@ -132,4 +132,36 @@ void main() {
     expect(overviewMissingCurrency([row], 'Weekly', now), hasLength(1));
     expect(overviewMissingCurrency([row], 'Monthly', now), hasLength(1));
   });
+
+  test('cross-date orders count once in each matching period, not per slot', () {
+    final row = {
+      ...booking,
+      'booking_date': '2026-12-17',
+      'booking_items': [
+        {'status': 'confirmed', 'time_slots': {'slot_date': '2026-12-17'}},
+        {'status': 'confirmed', 'time_slots': {'slot_date': '2026-12-18'}},
+        {'status': 'confirmed', 'time_slots': {'slot_date': '2026-12-18'}},
+      ],
+    };
+    expect(overviewMatches(row, 'bookings', 'Daily', now), isTrue);
+    expect(overviewMatches(row, 'active', 'Daily', now), isTrue);
+    expect(overviewStats(bookings: [row], reports: [], failedRefunds: 0,
+        now: now)['Weekly']!['bookings'], '1');
+    expect(overviewBookingLabel(row), 'Booking dates · 2026-12-17, 2026-12-18');
+  });
+
+  test('cancelled session does not count as active in its date window', () {
+    final row = {
+      ...booking,
+      'booking_items': [
+        {'status': 'confirmed', 'time_slots': {'slot_date': '2026-12-17'}},
+        {'status': 'cancelled_by_management',
+          'time_slots': {'slot_date': '2026-12-18'}},
+      ],
+    };
+    expect(overviewMatches(row, 'bookings', 'Daily', now), isTrue);
+    expect(overviewMatches(row, 'active', 'Daily', now), isFalse);
+    expect(overviewMatches(row, 'active', 'Weekly', now), isTrue);
+    expect(overviewMatches(row, 'revenue', 'Daily', now), isTrue);
+  });
 }

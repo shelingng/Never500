@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../firebase_options.dart';
 import '../../platform/foreground_push.dart';
+import '../../services/student_push_service.dart';
 
 typedef Alert = Map<String,dynamic>;
 
@@ -42,21 +43,16 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
   final push=ValueNotifier<String>('Enable push');
   final subs=<StreamSubscription<dynamic>>[];
   SupabaseClient get db=>Supabase.instance.client;
-  String? uid,token;
+  String? uid;
   Timer? timer;
   RealtimeChannel? channel;
   bool signingOut=false;
   final _changes = InboxChanges();
+  final _foregroundSeen = <String>{};
   bool ready=false,loading=false,again=false,disposed=false;
-  StreamSubscription<String>? refresh;
   ModalBottomSheetRoute<void>? _sheetRoute;
   bool _notifiersDisposed=false;
   bool _enablingPush=false;
-  // Firebase Web Push public key. Override for a different deployment.
-  static const vapid = String.fromEnvironment(
-    'KRP_VAPID',
-    defaultValue: 'BPJIdl7j0vVBsn1uaDbtTa1xDSdOfrK4B4ZvoZoWBRD4RsLUHn7JvgMlKx1aDj706E6DQHMKaMvgXEXgt0vqrbc',
-  );
   bool get active=>!disposed && !signingOut && (widget.preview || (uid!=null && db.auth.currentUser?.id==uid));
 
   @override
@@ -111,7 +107,8 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     try {
       final row=await db.from('admin19_alerts').select().eq('recipient',uid!).eq('id',id).maybeSingle();
       if(active && row!=null && row['is_read']==false &&
-          widget.student == (row['kind']=='refund_cancelled')) {
+          widget.student == (row['kind']=='refund_cancelled') &&
+          _foregroundSeen.add(id.toString())) {
         showForegroundPush(id.toString(), 'KRP PLAY · ${title(row)}',
           detail(row) ?? 'Open your notification inbox for details.');
       }
@@ -128,46 +125,16 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     }catch(_){if(active)load();}
   }
 
-  Future<void> saveToken(String t) async{
-    if(!active)return;
-    final old=token;
-    await db.rpc('admin19_device',params:{'t':t,'enabled':true});
-    if(!active)return;
-    token=t;
-    if(old!=null && old!=t)await db.rpc('admin19_device',params:{'t':old,'enabled':false});
-  }
-
   Future<void> enablePush({bool ask=true}) async{
     if(!active || widget.preview || _enablingPush)return;
-    if(kIsWeb && vapid.isEmpty){push.value='VAPID key missing';return;}
     _enablingPush=true;
     push.value='Enabling push…';
-    var stage='permission';
     try{
-      final f=FirebaseMessaging.instance;
-      if(ask){
-        final p=await f.requestPermission();
-        if(!active)return;
-        if(p.authorizationStatus!=AuthorizationStatus.authorized){push.value='Check permissions';return;}
-      }
-      stage='Firebase token';
-      final t=await f.getToken(vapidKey:kIsWeb?vapid:null)
-          .timeout(const Duration(seconds:25));
-      if(!active)return;
-      if(t==null)throw StateError('Token unavailable');
-      stage='device registration';
-      await saveToken(t);
-      if(!active)return;
-      await refresh?.cancel();
-      if(!active)return;
-      refresh=f.onTokenRefresh.listen((t)async{
-        try{await saveToken(t);}catch(_){if(active)push.value='Retry push';}
-      });
-      push.value='Push enabled';
+      await StudentPushService.instance.registerForCurrentUser(requestPermission:ask);
+      if(active)push.value='Push enabled';
     }catch(e){
-      final code=e is FirebaseException ? e.code : e.runtimeType.toString();
-      debugPrint('[KRP push] $stage failed: $code');
-      if(active)push.value='Retry push ($stage)';
+      if(active)push.value='Retry push';
+      debugPrint('[KRP push] registration failed: $e');
     }finally{
       _enablingPush=false;
     }
@@ -175,12 +142,7 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
 
   Future<void> disablePush()async{
     signingOut=true;
-    await refresh?.cancel();
-    final t=token;
-    token=null;
-    if(t==null)return;
-    try{await db.rpc('admin19_device',params:{'t':t,'enabled':false}).timeout(const Duration(seconds:3));}catch(_){}
-    try{await FirebaseMessaging.instance.deleteToken().timeout(const Duration(seconds:3));}catch(_){}
+    await StudentPushService.instance.unregisterOnLogout();
   }
 
   @override
@@ -322,7 +284,6 @@ class AdminInboxState extends State<AdminInbox> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     timer?.cancel();
     for(final s in subs){s.cancel();}
-    refresh?.cancel();
     if(channel!=null)db.removeChannel(channel!);
     final route=_sheetRoute;
     if(route==null){

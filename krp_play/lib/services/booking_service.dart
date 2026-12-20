@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../platform/app_url.dart';
+import 'history_pages.dart';
 
 import '../models/booking.dart';
 import '../models/booking_order.dart';
@@ -336,14 +337,17 @@ class BookingService {
     var refundReadFailed = false;
     final refunds = <String, List<JsonMap>>{};
     try {
-      final refundRows = await _supabase
-          .from('refunds')
-          .select(
-            'booking_id, booking_item_id, amount, status, reason, created_at, completed_at, '
+      final refundRows = await _readHistoryPages(
+        user.id,
+        (cursor) {
+          var query = _supabase.from('refunds').select(
+            'id, booking_id, booking_item_id, amount, status, reason, created_at, completed_at, '
             'bookings!inner(user_id)',
-          )
-          .eq('bookings.user_id', user.id)
-          .order('created_at', ascending: false);
+          ).eq('bookings.user_id', user.id);
+          if (cursor != null) query = query.gt('id', cursor);
+          return query.order('id').limit(200);
+        },
+      );
       for (final r in refundRows) {
         refunds.putIfAbsent(r['booking_id'].toString(), () => []).add(r);
       }
@@ -365,24 +369,49 @@ class BookingService {
     ];
   }
 
-  Future<List<dynamic>> _loadMyOrderRows(String userId) async {
+  Future<List<JsonMap>> _readHistoryPages(
+    String userId,
+    Future<List<JsonMap>> Function(String? cursor) fetch,
+  ) async {
+    final rows = await readHistoryPages((cursor) async {
+      if (_supabase.auth.currentUser?.id != userId) {
+        throw StateError('Account changed while loading booking history.');
+      }
+      final page = await fetch(cursor);
+      if (_supabase.auth.currentUser?.id != userId) {
+        throw StateError('Account changed while loading booking history.');
+      }
+      return page;
+    });
+    rows.sort((a, b) {
+      final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '');
+      final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '');
+      final byDate = (dateB ?? DateTime.utc(1970))
+          .compareTo(dateA ?? DateTime.utc(1970));
+      return byDate != 0 ? byDate : a['id'].toString().compareTo(b['id'].toString());
+    });
+    return rows;
+  }
+
+  Future<List<JsonMap>> _loadMyOrderRows(String userId) async {
     const bookingColumns =
         'id, booking_reference, status, total_amount, payment_deadline, '
         'created_at, is_demo, facility_name, booking_date, start_time, '
         '$_bookingItems, ';
+    Future<List<JsonMap>> read(String payments) => _readHistoryPages(
+      userId,
+      (cursor) {
+        var query = _supabase.from('bookings')
+            .select('$bookingColumns$payments').eq('user_id', userId);
+        if (cursor != null) query = query.gt('id', cursor);
+        return query.order('id').limit(200);
+      },
+    );
     try {
-      return await _supabase
-          .from('bookings')
-          .select('$bookingColumns$_hitpayPayments')
-          .eq('user_id', userId)
-          .order('created_at', ascending: false);
+      return await read(_hitpayPayments);
     } on PostgrestException catch (error) {
       if (!error.message.toLowerCase().contains('hitpay')) rethrow;
-      return await _supabase
-          .from('bookings')
-          .select('$bookingColumns$_legacyPayments')
-          .eq('user_id', userId)
-          .order('created_at', ascending: false);
+      return read(_legacyPayments);
     }
   }
 

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../firebase_options.dart';
 import '../platform/foreground_push.dart';
+import '../services/student_push_service.dart';
 
 typedef StudentAlert = Map<String, dynamic>;
 
@@ -24,22 +25,15 @@ class StudentInboxState extends State<StudentInbox>
   final subs = <StreamSubscription<dynamic>>[];
 
   SupabaseClient get db => Supabase.instance.client;
-  String? uid, token;
+  String? uid;
   Timer? timer;
   RealtimeChannel? alertChannel;
   RealtimeChannel? notifChannel;
   bool signingOut = false;
   bool ready = false, loading = false, again = false, disposed = false;
-  StreamSubscription<String>? refresh;
   bool _notifiersDisposed = false;
-  bool _enablingPush = false;
-
-  static const vapid = String.fromEnvironment(
-    'KRP_VAPID',
-    defaultValue:
-        'BPJIdl7j0vVBsn1uaDbtTa1xDSdOfrK4B4ZvoZoWBRD4RsLUHn7JvgMlKx1aDj706E6DQHMKaMvgXEXgt0vqrbc',
-  );
-
+  final _foregroundSeen = <String>{};
+  final _seenRows = <String>{};
   bool get active =>
       !disposed &&
       !signingOut &&
@@ -120,12 +114,6 @@ class StudentInboxState extends State<StudentInbox>
       final m = await FirebaseMessaging.instance.getInitialMessage();
       if (active && m != null) handle(m);
       if (!active) return;
-      final permission =
-          await FirebaseMessaging.instance.getNotificationSettings();
-      if (active &&
-          permission.authorizationStatus == AuthorizationStatus.authorized) {
-        await _registerToken(ask: false);
-      }
     } catch (_) {}
   }
 
@@ -143,7 +131,8 @@ class StudentInboxState extends State<StudentInbox>
         if (active &&
             row != null &&
             row['is_read'] == false &&
-            row['kind'] == 'refund_cancelled') {
+            row['kind'] == 'refund_cancelled' &&
+            _foregroundSeen.add(id.toString())) {
           showForegroundPush(
             id.toString(),
             'KRP PLAY · ${title(row)}',
@@ -173,67 +162,9 @@ class StudentInboxState extends State<StudentInbox>
     }
   }
 
-  Future<void> _saveToken(String t) async {
-    if (!active) return;
-    final old = token;
-    await db.rpc('admin19_device', params: {'t': t, 'enabled': true});
-    if (!active) return;
-    token = t;
-    if (old != null && old != t) {
-      await db.rpc('admin19_device', params: {'t': old, 'enabled': false});
-    }
-  }
-
-  Future<void> _registerToken({bool ask = false}) async {
-    if (!active || _enablingPush) return;
-    if (kIsWeb) {
-      debugPrint('[KRP student push] skipped on web without active SW');
-      return;
-    }
-    _enablingPush = true;
-    try {
-      final f = FirebaseMessaging.instance;
-      if (ask) {
-        final p = await f.requestPermission();
-        if (!active ||
-            p.authorizationStatus != AuthorizationStatus.authorized) {
-          return;
-        }
-      }
-      final t = await f.getToken().timeout(const Duration(seconds: 25));
-      if (!active || t == null) return;
-      await _saveToken(t);
-      if (!active) return;
-      await refresh?.cancel();
-      if (!active) return;
-      refresh = f.onTokenRefresh.listen((newToken) async {
-        try {
-          await _saveToken(newToken);
-        } catch (_) {}
-      });
-    } catch (e) {
-      debugPrint('[KRP student push] failed: $e');
-    } finally {
-      _enablingPush = false;
-    }
-  }
-
   Future<void> disablePush() async {
     signingOut = true;
-    await refresh?.cancel();
-    final t = token;
-    token = null;
-    if (t == null) return;
-    try {
-      await db
-          .rpc('admin19_device', params: {'t': t, 'enabled': false})
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
-    try {
-      await FirebaseMessaging.instance
-          .deleteToken()
-          .timeout(const Duration(seconds: 3));
-    } catch (_) {}
+    await StudentPushService.instance.unregisterOnLogout();
   }
 
   @override
@@ -301,11 +232,15 @@ class StudentInboxState extends State<StudentInbox>
         return dbTime.compareTo(da);
       });
 
-      final old = rows.value.map((r) => r['id']).toSet();
-      final unique = {for (final r in next) r['id']: r}.values.toList();
-      final fresh =
-          unique.where((r) => !old.contains(r['id']) && r['is_read'] == false);
-      if (ready && fresh.isNotEmpty) popup(fresh.first);
+      String key(StudentAlert row) => "${row['_source']}:${row['id']}";
+      final unique = {for (final r in next) key(r): r}.values.toList();
+      final fresh = unique.where((r) => _seenRows.add(key(r)) &&
+          r['is_read'] == false).toList();
+      if (ready) {
+        for (final row in fresh.reversed) {
+          if (active) popup(row);
+        }
+      }
       if (!disposed && !_notifiersDisposed) {
         rows.value = unique;
         status.value = '';
@@ -486,6 +421,23 @@ class StudentInboxState extends State<StudentInbox>
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      if (!active) return;
+                      try {
+                        await StudentPushService.instance.registerForCurrentUser(requestPermission: true);
+                        if (ctx.mounted && active) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Push enabled')));
+                        }
+                      } catch (_) {
+                        if (ctx.mounted && active) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Push unavailable. Check your notification permissions.')));
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.notifications_active_outlined),
+                    label: const Text('Enable push'),
+                  ),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Padding(
@@ -649,7 +601,6 @@ class StudentInboxState extends State<StudentInbox>
     for (final s in subs) {
       s.cancel();
     }
-    refresh?.cancel();
     if (alertChannel != null) db.removeChannel(alertChannel!);
     if (notifChannel != null) db.removeChannel(notifChannel!);
     // 等下一帧再安全释放，避免弹窗还开着时被提前 dispose 报错
