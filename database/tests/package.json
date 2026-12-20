@@ -8,7 +8,8 @@
     "test:refunds": "node --test refund_proof.test.mjs",
     "test:closure": "node --test closure_preview.test.mjs",
     "test:hitpay": "node --test hitpay_payment.test.mjs",
-    "test:report-submit": "node --test report_submit.test.mjs"
+    "test:report-submit": "node --test report_submit.test.mjs",
+    "test:report-photos": "node --test report_photos.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",

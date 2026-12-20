@@ -177,6 +177,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
           _isLoadingReports = false;
         });
+        _loadStoredPhotos(); // SCRUM-57
       }
     } catch (e) {
       if (mounted) setState(() => _isLoadingReports = false);

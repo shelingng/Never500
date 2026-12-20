@@ -12,6 +12,7 @@ import '../platform/app_url.dart';
 import '../models/booking.dart';
 import '../models/booking_order.dart';
 import '../models/checkout_recovery.dart';
+import '../models/student_report.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -570,9 +571,12 @@ class BookingService {
     String? subject,
     required String description,
     List<ReportPhotoUpload> photos = const [],
+    String? requestId, // SCRUM-57: same id on retry = same report
   }) async {
     final user = _supabase.auth.currentUser;
     if (user == null) throw Exception('Must be logged in');
+    final photoProblem = validateReportPhotos([for (final p in photos) p.bytes]);
+    if (photoProblem != null) throw Exception(photoProblem);
 
     final cleanedSubject = (subject ?? '').trim();
     final fallbackTitle = description.split(RegExp(r'[.!?\n]')).first.trim();
@@ -589,7 +593,9 @@ class BookingService {
     if (category == 'Facility Problem') dbCategory = 'facility_problem';
     if (category == 'Account Issue') dbCategory = 'account_issue';
 
-    final inserted = await _supabase
+    final inserted =
+        await _findReportByRequest(user.id, requestId) ??
+        await _supabase
         .from('reports')
         .insert({
           'report_reference': ref,
@@ -600,38 +606,104 @@ class BookingService {
           'subject': finalSubject,
           'description': description,
           'status': 'submitted',
+          'client_request_id': ?requestId,
         })
-        .select('id')
+        .select('id, report_reference')
         .single();
 
     final reportId = inserted['id']?.toString();
     if (reportId != null && photos.isNotEmpty) {
+      // SCRUM-57: a fixed path per photo, so a retry uploads only the
+      // missing ones and never stores a photo twice.
+      final done = await _savedReportPhotoPaths(reportId);
+      var failed = 0;
       for (int i = 0; i < photos.length; i++) {
         final photo = photos[i];
-        final ext = photo.name.split('.').last.toLowerCase();
-        final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
-        final storagePath =
-            '${user.id}/$reportId/${DateTime.now().millisecondsSinceEpoch}_$i.$ext';
-
-        await _supabase.storage
-            .from(reportBucket)
-            .uploadBinary(
-              storagePath,
-              photo.bytes,
-              fileOptions: FileOptions(contentType: mime, upsert: true),
-            );
-
-        await _supabase.from('report_attachments').insert({
-          'report_id': reportId,
-          'storage_path': storagePath,
-          'file_name': photo.name,
-          'mime_type': mime,
-          'file_size_bytes': photo.bytes.length,
-        });
+        final mime = reportPhotoMime(photo.bytes)!;
+        final storagePath = reportPhotoPath(user.id, reportId, i, mime);
+        if (done.contains(storagePath)) continue;
+        try {
+          try {
+            await _supabase.storage
+                .from(reportBucket)
+                .uploadBinary(
+                  storagePath,
+                  photo.bytes,
+                  fileOptions: FileOptions(contentType: mime),
+                );
+          } on StorageException catch (e) {
+            // Already uploaded by an earlier try.
+            if (e.statusCode != '409' &&
+                !e.message.toLowerCase().contains('exists')) {
+              rethrow;
+            }
+          }
+          await _supabase.from('report_attachments').insert({
+            'report_id': reportId,
+            'storage_path': storagePath,
+            'file_name': photo.name,
+            'mime_type': mime,
+            'file_size_bytes': photo.bytes.length,
+          });
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (failed > 0) {
+        throw ReportPhotosIncomplete(
+          reportId: reportId,
+          reference: (inserted['report_reference'] ?? '').toString(),
+          failed: failed,
+          total: photos.length,
+        );
       }
     }
 
     return JsonMap.from(inserted);
+  }
+
+  /// SCRUM-57: the report already saved for this draft, if any.
+  Future<JsonMap?> _findReportByRequest(String userId, String? requestId) async {
+    if (requestId == null) return null;
+    final row = await _supabase
+        .from('reports')
+        .select('id, report_reference')
+        .eq('user_id', userId)
+        .eq('client_request_id', requestId)
+        .maybeSingle();
+    return row == null ? null : JsonMap.from(row);
+  }
+
+  Future<Set<String>> _savedReportPhotoPaths(String reportId) async {
+    final rows = await _supabase
+        .from('report_attachments')
+        .select('storage_path')
+        .eq('report_id', reportId);
+    return {for (final r in rows) r['storage_path'].toString()};
+  }
+
+  /// SCRUM-57: saved photos of the student's reports, by report reference.
+  Future<Map<String, List<JsonMap>>> getReportPhotos() async {
+    final rows = await _supabase
+        .from('report_attachments')
+        .select('storage_path, file_name, reports!inner(report_reference)')
+        .order('created_at');
+    final result = <String, List<JsonMap>>{};
+    for (final r in rows) {
+      final ref = (r['reports'] as Map?)?['report_reference']?.toString();
+      if (ref != null) result.putIfAbsent(ref, () => []).add(JsonMap.from(r));
+    }
+    return result;
+  }
+
+  /// SCRUM-57: a 10-minute private link to one saved report photo.
+  Future<String> reportPhotoUrl(String storagePath) {
+    final path = storagePath.trim();
+    // Only files in our private bucket, never a web address from the database.
+    if (path.isEmpty || path.contains('://')) {
+      throw const FormatException('Not a report photo path');
+    }
+    return _supabase.storage.from(reportBucket).createSignedUrl(path, 600);
   }
 
   Future<List<dynamic>> getUserReports() async {

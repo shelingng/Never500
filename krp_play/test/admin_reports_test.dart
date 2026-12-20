@@ -119,6 +119,7 @@ class StudentFake extends BookingService {
     String? subject,
     required String description,
     List<ReportPhotoUpload> photos = const [],
+    String? requestId,
   }) async {
     sent.add(bookingId);
     return {'id': 'r2'};
