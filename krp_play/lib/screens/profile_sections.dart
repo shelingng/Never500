@@ -83,10 +83,32 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   List<Booking> get _bookings;
   BookingService get _service => widget.bookingService ?? BookingService();
 
+  // SCRUM-58: reload when an admin answers, so every device shows the same.
+  RealtimeChannel? _reportsChannel;
+
   @override
   void initState() {
     super.initState();
     _fetchLiveReports();
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid != null) {
+      _reportsChannel = Supabase.instance.client
+          .channel('student-reports-$uid')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'reports',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: uid,
+            ),
+            callback: (_) {
+              if (mounted) _fetchLiveReports();
+            },
+          )
+          .subscribe();
+    }
   }
 
   Future<void> _fetchLiveReports() async {
@@ -161,6 +183,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
 
   @override
   void dispose() {
+    if (_reportsChannel != null) {
+      Supabase.instance.client.removeChannel(_reportsChannel!);
+    }
     _reportTitle.dispose();
     _description.dispose();
     super.dispose();
@@ -861,6 +886,13 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                     repliedAt: report.respondedAt,
                   ),
                 ],
+                // SCRUM-58: what has happened to the report so far.
+                const SizedBox(height: 12),
+                ReportTimeline(
+                  status: report.status,
+                  sentAt: report.dateTime,
+                  respondedAt: report.respondedAt,
+                ),
                 const SizedBox(height: 12),
                 Text(
                   'Report ID  ${report.id}',
