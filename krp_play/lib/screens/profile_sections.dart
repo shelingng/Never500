@@ -55,6 +55,20 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   final Map<String, List<_ReportPhoto>> _photoCache = {};
   bool _pickingPhoto = false;
 
+  // SCRUM-57: one id per draft, so a retry never makes a second report.
+  String _draftRequestId = newReportRequestId();
+  // SCRUM-57: saved photos, by report reference.
+  Map<String, List<JsonMap>> _storedPhotos = {};
+
+  Future<void> _loadStoredPhotos() async {
+    try {
+      final photos = await _service.getReportPhotos();
+      if (mounted) setState(() => _storedPhotos = photos);
+    } catch (_) {
+      // Reports still show without their photos.
+    }
+  }
+
   static const _maxPhotos = 3;
   static const _maxPhotoBytes = 5 * 1024 * 1024;
 
@@ -138,6 +152,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
           }
           _isLoadingReports = false;
         });
+        _loadStoredPhotos();
       }
     } catch (e) {
       if (mounted) setState(() => _isLoadingReports = false);
@@ -719,6 +734,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         photos: _draftPhotos
             .map((p) => ReportPhotoUpload(name: p.name, bytes: p.bytes))
             .toList(),
+        requestId: _draftRequestId,
       );
 
       if (!mounted) return;
@@ -732,10 +748,15 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         _description.clear();
         _draftPhotos.clear();
         _bookingId = null;
+        _draftRequestId = newReportRequestId();
         _reportCategory = _ProfileSectionsState._categories.first;
         _orderListOpen = false;
         _showReport = false;
       });
+    } on ReportPhotosIncomplete catch (e) {
+      // The report is saved. Keep the draft: Submit again retries the photos.
+      if (mounted) _message(e.message);
+      await _fetchLiveReports();
     } catch (e) {
       if (mounted) _message(reportSubmitError(e));
     } finally {
@@ -746,7 +767,11 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   Widget _reportCard(_LocalReport report) {
     final cachedPhotos =
         prototypePhotoCache[report.description] ?? report.photos;
-    final hasPhoto = cachedPhotos.isNotEmpty || report.samplePhotoAsset != null;
+    final stored = _storedPhotos[report.id] ?? const <JsonMap>[];
+    final hasPhoto =
+        stored.isNotEmpty ||
+        cachedPhotos.isNotEmpty ||
+        report.samplePhotoAsset != null;
 
     return Card(
       color: Colors.white,
@@ -797,6 +822,22 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                 ),
                 if (hasPhoto) ...[
                   const SizedBox(height: 12),
+                  if (stored.isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final photo in stored)
+                          _StoredReportPhoto(
+                            key: ValueKey(photo['storage_path']),
+                            path: (photo['storage_path'] ?? '').toString(),
+                            name: (photo['file_name'] ?? 'Report photo')
+                                .toString(),
+                            loadUrl: _service.reportPhotoUrl,
+                          ),
+                      ],
+                    )
+                  else
                   _reportThumbnails(
                     _LocalReport(
                       id: report.id,
@@ -999,4 +1040,104 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
     final minute = date.minute.toString().padLeft(2, '0');
     return '$hour:$minute ${date.hour < 12 ? 'AM' : 'PM'}';
   }
+}
+
+/// One saved report photo. Shows "Photo unavailable" instead of failing when
+/// the file is missing or the link cannot be made.
+class _StoredReportPhoto extends StatefulWidget {
+  final String path;
+  final String name;
+  final Future<String> Function(String path) loadUrl;
+
+  const _StoredReportPhoto({
+    super.key,
+    required this.path,
+    required this.name,
+    required this.loadUrl,
+  });
+
+  @override
+  State<_StoredReportPhoto> createState() => _StoredReportPhotoState();
+}
+
+class _StoredReportPhotoState extends State<_StoredReportPhoto> {
+  late final Future<String> _url = widget.loadUrl(widget.path);
+
+  Widget _unavailable() => Container(
+    color: const Color(0xFFEFF4EF),
+    alignment: Alignment.center,
+    padding: const EdgeInsets.all(6),
+    child: const Text(
+      'Photo unavailable',
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 11, color: Colors.black54),
+    ),
+  );
+
+  void _open(String url) => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(widget.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      content: SizedBox(
+        width: 640,
+        height: MediaQuery.sizeOf(dialogContext).height * 0.55,
+        child: InteractiveViewer(
+          minScale: 1,
+          maxScale: 4,
+          child: Center(
+            child: Image.network(
+              url,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) =>
+                  const Text('Unable to display this photo.'),
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _url,
+    builder: (context, snapshot) {
+      final url = snapshot.data;
+      final Widget child;
+      if (snapshot.hasError) {
+        child = _unavailable();
+      } else if (url == null) {
+        child = const Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      } else {
+        child = Image.network(
+          url,
+          fit: BoxFit.cover,
+          cacheWidth: 288,
+          errorBuilder: (_, _, _) => _unavailable(),
+        );
+      }
+      return Semantics(
+        button: url != null,
+        label: widget.name,
+        child: GestureDetector(
+          onTap: url == null ? null : () => _open(url),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: SizedBox(width: 96, height: 72, child: child),
+          ),
+        ),
+      );
+    },
+  );
 }
