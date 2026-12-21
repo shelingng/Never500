@@ -12,6 +12,7 @@ import '../models/profile_edit.dart';
 import '../models/student_category.dart';
 import '../models/student_report.dart';
 import '../services/booking_service.dart';
+import '../services/hitpay_refund.dart';
 import '../services/auth_service.dart'; // SCRUM-36
 import '../widgets/booking_history.dart';
 import '../widgets/pull_to_refresh.dart';
@@ -37,6 +38,7 @@ class ProfileScreen extends StatefulWidget {
   final int initialTab;
   final bool navigationSection;
   final BookingService? bookingService; // overridable for tests
+  final VoidCallback? onLogout; // shows a Log out button under the details
 
   const ProfileScreen({
     super.key,
@@ -48,6 +50,7 @@ class ProfileScreen extends StatefulWidget {
     this.initialTab = 0,
     this.navigationSection = false,
     this.bookingService,
+    this.onLogout,
   });
 
   @override
@@ -218,6 +221,19 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 _header(),
                 const SizedBox(height: 20),
                 _personalDetails(),
+                if (widget.onLogout != null) ...[
+                  const SizedBox(height: 20),
+                  OutlinedButton.icon(
+                    onPressed: widget.onLogout,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB13D35),
+                      side: const BorderSide(color: Color(0xFFB13D35)),
+                      minimumSize: const Size.fromHeight(50),
+                    ),
+                    icon: const Icon(Icons.logout, size: 20),
+                    label: const Text('Log out'),
+                  ),
+                ],
               ],
               if (widget.initialTab == 1 || widget.initialTab == 2) ...[
                 SingleChildScrollView(

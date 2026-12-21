@@ -681,7 +681,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                           }
                                           final item = missing[index - 1];
                                           return ListTile(
-                                            title: Text(item.reference),
+                                            title: Text(shortBookingReference(item.reference)),
                                             subtitle: Text('${item.gateway} · Paid ${item.date} MYT'),
                                           );
                                         },
@@ -709,8 +709,10 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    (b['booking_reference'] ?? b['id'])
-                                        .toString(),
+                                    shortBookingReference(
+                                      (b['booking_reference'] ?? b['id'])
+                                          .toString(),
+                                    ),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                       color: Color(0xFF173F32),

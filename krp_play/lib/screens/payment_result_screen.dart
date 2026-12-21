@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/booking_order.dart';
 import '../models/checkout_recovery.dart';
@@ -38,7 +39,6 @@ class PaymentResultScreen extends StatefulWidget {
 class _PaymentResultScreenState extends State<PaymentResultScreen>
     with SingleTickerProviderStateMixin {
   static const _green = Color(0xFF103B2B);
-  static const _lime = Color(0xFFC5F84B);
   static const _muted = Color(0xFF65756C);
   static const _page = Color(0xFFF4F6F4);
 
@@ -250,77 +250,162 @@ class _PaymentResultScreenState extends State<PaymentResultScreen>
     return Container(
       key: const ValueKey('payment-success-card'),
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE2E8E4)),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
         children: [
-          _banner(),
-          const SizedBox(height: 18),
-          ScaleTransition(
-            scale: CurvedAnimation(parent: _tick, curve: Curves.easeOutBack),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: const BoxDecoration(
-                color: Color(0xFFE8F5E9),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_rounded,
-                size: 36,
-                color: Color(0xFF2E7D32),
-              ),
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFEAF5EC),
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 24),
+            child: Column(
+              children: [
+                ScaleTransition(
+                  scale: CurvedAnimation(
+                    parent: _tick,
+                    curve: Curves.easeOutBack,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF2E7D32),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.check_rounded,
+                      size: 34,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Payment Successful',
+                  style: TextStyle(
+                    color: _green,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                if (order != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    formatRinggit(order.total),
+                    style: const TextStyle(
+                      color: _green,
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          const Text(
-            'Payment Successful',
-            style: TextStyle(
-              color: _green,
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (order == null)
+                  const Text(
+                    'Your booking is confirmed. The details are in My Bookings.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _muted),
+                  )
+                else ...[
+                  for (final session in order.sessions) _session(session),
+                  const Divider(height: 28, color: Color(0xFFE2E8E4)),
+                  _reference(order),
+                ],
+                const SizedBox(height: 22),
+                _button('View My Bookings', _bookings, filled: true),
+                const SizedBox(height: 4),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: _green,
+                    minimumSize: const Size.fromHeight(46),
+                  ),
+                  onPressed: _home,
+                  child: const Text('Back to Home'),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Sandbox test payment. No real money was charged.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'Sandbox test payment received. No live money was charged.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: _muted, fontSize: 13),
-          ),
-          const SizedBox(height: 16),
-          _row('Reference', order?.reference ?? 'Saved with your booking'),
-          _row(
-            'Facility',
-            order == null || order.sessions.isEmpty
-                ? 'Saved with your booking'
-                : order.sessions.map((s) => s.facilityName).toSet().join(', '),
-          ),
-          _row(
-            'Date and time',
-            order == null || order.sessions.isEmpty
-                ? 'Saved with your booking'
-                : order.sessions
-                      .map(
-                        (s) =>
-                            '${formatKlDate(s.date)} · ${s.interval}',
-                      )
-                      .join('\n'),
-          ),
-          _row(
-            'Amount',
-            order == null ? 'MYR' : formatRinggit(order.total),
-          ),
-          const SizedBox(height: 18),
-          _button('View My Bookings', _bookings, filled: true),
-          const SizedBox(height: 8),
-          _button('Back to Home', _home, filled: false),
         ],
       ),
     );
   }
+
+  Widget _session(OrderSession session) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.event_available, size: 22, color: Color(0xFF2E7D32)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                session.facilityName,
+                style: const TextStyle(
+                  color: _green,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                formatKlDate(session.date),
+                style: const TextStyle(color: _muted),
+              ),
+              Text(session.interval, style: const TextStyle(color: _muted)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  /// Shows the short booking ID; tapping it copies the full one.
+  Widget _reference(BookingOrder order) => InkWell(
+    borderRadius: BorderRadius.circular(8),
+    onTap: () {
+      Clipboard.setData(ClipboardData(text: order.reference));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Booking ID copied')));
+    },
+    child: Row(
+      children: [
+        const Text('Booking ID', style: TextStyle(color: _muted)),
+        const Spacer(),
+        Text(
+          order.shortReference,
+          style: const TextStyle(color: _green, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(width: 6),
+        const Icon(Icons.copy, size: 15, color: _muted),
+      ],
+    ),
+  );
 
   Widget _pending() {
     return Column(
@@ -390,30 +475,6 @@ class _PaymentResultScreenState extends State<PaymentResultScreen>
     );
   }
 
-  Widget _row(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 110,
-            child: Text(label, style: const TextStyle(color: _muted)),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: _green,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _button(String label, VoidCallback? onPressed, {required bool filled}) {
     final child = Text(label);
     if (filled) {
@@ -423,7 +484,7 @@ class _PaymentResultScreenState extends State<PaymentResultScreen>
         child: FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: _green,
-            foregroundColor: _lime,
+            foregroundColor: Colors.white,
           ),
           onPressed: onPressed,
           child: child,

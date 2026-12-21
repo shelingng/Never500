@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../models/booking_order.dart' show shortBookingReference;
 import '../../services/closure_service.dart';
+import '../../services/hitpay_refund.dart';
 import 'closure_dialog.dart';
 import 'reservations.dart';
 
@@ -587,6 +589,7 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
       );
       if (!mounted) return;
       // SCRUM-51: the admin sees the affected bookings before anything closes.
+      var sent = AutoRefundResult();
       final refunds = await showDialog<int>(
         context: context,
         barrierDismissible: false,
@@ -595,7 +598,14 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
           sessions: targets.length,
           reasons: _reasons,
           loadPreview: closure.preview,
-          onClose: closure.close,
+          // SCRUM-91: HitPay payments are refunded as part of closing.
+          onClose: (reason, seen) async {
+            final created = await closure.close(reason, seen);
+            sent = await HitpayRefund.sendForSessions([
+              for (final a in seen.affected) a.itemId,
+            ]);
+            return created;
+          },
         ),
       );
       if (!mounted || refunds == null) return;
@@ -603,7 +613,7 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
       _message(
         refunds == 0
             ? 'Closed ${targets.length} session(s). No refunds needed.'
-            : 'Closed ${targets.length} session(s). $refunds refund(s) to pay back.',
+            : 'Closed ${targets.length} session(s). ${sent.message}',
       );
       if (refunds > 0) widget.onNavigateToRefunds?.call();
     } catch (e) {
@@ -812,7 +822,9 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
                           : payments.isEmpty
                           ? 'No payment record'
                           : value(payments.first['status']);
-                      final reference = value(row['booking_reference']);
+                      final reference = shortBookingReference(
+                        value(row['booking_reference']),
+                      );
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1127,7 +1139,7 @@ class _AdminSlotsTabState extends State<AdminSlotsTab> {
           ],
           const SizedBox(height: 16),
           const Text(
-            'Closing a reserved session creates a refund request for that session only. No money is transferred automatically.',
+            'Closing a reserved session refunds that session only. HitPay payments are refunded automatically; others are paid back by hand.',
             style: TextStyle(color: _green),
           ),
           const SizedBox(height: 16),

@@ -10,7 +10,8 @@
     "test:hitpay": "node --test hitpay_payment.test.mjs",
     "test:report-submit": "node --test report_submit.test.mjs",
     "test:report-photos": "node --test report_photos.test.mjs",
-    "test:report-realtime": "node --test report_realtime.test.mjs"
+    "test:report-realtime": "node --test report_realtime.test.mjs",
+    "test:hitpay-refund": "node --test hitpay_refund.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",

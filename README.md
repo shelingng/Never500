@@ -390,7 +390,8 @@ Schema changes are SQL files in [database/](database/), run by hand in **Supabas
 | 1 | `database/atomic_checkout.sql` | All-or-nothing cart reservation (`reserve_cart`) |
 | 2 | `database/hitpay_payment.sql` | HitPay payment confirmation and late payments (run once) |
 | 3 | `database/confirm_payment.sql` | Releases expired holds and removes the old Billplz functions |
-| 4 | `database/student_category.sql` | Standard `krp` / `non_krp` student category values |
+| 4 | `database/hitpay_refund.sql` | Refunds through the HitPay sandbox |
+| 5 | `database/student_category.sql` | Standard `krp` / `non_krp` student category values |
 
 ### Database Security
 

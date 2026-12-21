@@ -213,7 +213,9 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
           future: supabase
               .from('refunds')
               .select(
-                '*, bookings!inner(user_id, booking_reference, facility_name), '
+                '*, bookings!inner(user_id, booking_reference, facility_name, '
+                'payments(id, booking_id, status, payment_gateway, '
+                'hitpay_payment_method, hitpay_payment_request_id)), '
                 'booking_items(time_slots(slot_date,start_time,end_time,facilities(name)))',
               )
               .eq('bookings.user_id', owner)
@@ -277,6 +279,11 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                   proofPath: (r['proof_path'] ?? '').toString().trim(),
                   failureReason: (r['failure_reason'] ?? '').toString().trim(),
                   completedAt: DateTime.tryParse('${r['completed_at']}'),
+                  hitpayWaiting: HitpayRefund.isWaiting(r),
+                  viaHitpay: HitpayRefund.available(r, [
+                    for (final p in (order?['payments'] as List? ?? const []))
+                      Map<String, dynamic>.from(p as Map),
+                  ]),
                 );
               }).toList(),
             );

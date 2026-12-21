@@ -341,8 +341,7 @@ class BookingService {
         user.id,
         (cursor) {
           var query = _supabase.from('refunds').select(
-            'id, booking_id, booking_item_id, amount, status, reason, created_at, completed_at, '
-            'bookings!inner(user_id)',
+            '*, bookings!inner(user_id)',
           ).eq('bookings.user_id', user.id);
           if (cursor != null) query = query.gt('id', cursor);
           return query.order('id', ascending: true).limit(200);

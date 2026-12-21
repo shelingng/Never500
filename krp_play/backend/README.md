@@ -40,7 +40,8 @@ Check with the team before changing them.
 | `HITPAY_SALT` | The webhook's salt |
 | `HITPAY_REDIRECT_URL` | Optional: the `https://` address of the deployed app |
 
-3. Deploy the functions when their code changes: `npx supabase functions deploy`
+3. Run `database/hitpay_refund.sql` for refunds through HitPay.
+4. Deploy the functions when their code changes: `npx supabase functions deploy`
 
 ## 3. Run the Node server
 
@@ -108,7 +109,7 @@ If a payment is confirmed at the same moment, the booking and its sessions also 
 Tests: `npm test` (no network or keys needed).
 
 ### Limitations
-- Refunds are paid back by hand by an admin.
+- Closing a paid session refunds HitPay payments automatically; others are paid back by hand. See `docs/refund-policy.md`.
 - The job only checks payments from the last 2 days, and only while this server is running.
 - Confirmation emails are sent only while this server is running, for payments from the last day.
 

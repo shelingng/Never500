@@ -11,3 +11,6 @@ verify_jwt = true
 
 [functions.hitpay-webhook]
 verify_jwt = false
+
+[functions.refund-hitpay-payment]
+verify_jwt = true

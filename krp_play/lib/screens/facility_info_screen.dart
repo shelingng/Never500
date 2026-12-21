@@ -6,6 +6,7 @@ import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/logout_cleanup.dart';
 import '../services/student_push_service.dart';
 import '../widgets/payment_receipt_banner.dart';
 import 'facilities_screen.dart';
@@ -135,7 +136,13 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
       final isReport = kind == 'report_resolved';
       final targetTab = isReport ? 2 : 1;
       final subTab =
-          kind == 'refund_cancelled' || kind == 'refund_completed' ? 2 : 1;
+          const {
+            'refund_cancelled',
+            'refund_completed',
+            'refund_delayed',
+          }.contains(kind)
+          ? 2
+          : 1;
       _pendingSelectedTab = targetTab;
       _pendingBookingsSubTab = isReport ? null : subTab;
       if (!mounted) return;
@@ -544,16 +551,9 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
                       'Log out',
                       style: TextStyle(color: Color(0xFFFF6B6B)),
                     ),
-                    onTap: () async {
-                      final inbox = _studentInbox.currentState;
-                      if (inbox != null) {
-                        await inbox.disablePush();
-                      } else {
-                        await StudentPushService.instance.unregisterOnLogout();
-                      }
-                      if (!mounted || !context.mounted) return;
+                    onTap: () {
                       Navigator.pop(context);
-                      widget.onLogout!();
+                      _logOut();
                     },
                   ),
                 ),
@@ -568,8 +568,9 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
         elevation: 0,
         leading: Builder(
           builder: (context) {
-            final canPop = Navigator.canPop(context);
-            if (canPop) {
+            // The signed-in home always keeps its menu, even with another page
+            // under it. Otherwise the student could not reach Log out.
+            if (widget.onLogout == null && Navigator.canPop(context)) {
               return IconButton(
                 icon: const Icon(Icons.arrow_back_ios_new, size: 20),
                 onPressed: () => Navigator.of(context).pop(),
@@ -789,6 +790,14 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
     );
   }
 
+  Future<void> _logOut() async {
+    await cleanUpBeforeLogout(
+      _studentInbox.currentState?.disablePush ??
+          StudentPushService.instance.unregisterOnLogout,
+    );
+    if (mounted) widget.onLogout?.call();
+  }
+
   // Attach the dynamic refresh key to refresh real-time data
   Widget _studentSection(String sectionKey, int initialTab) {
     final safeTab = initialTab < 0 ? 0 : initialTab;
@@ -801,6 +810,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
       category: widget.category,
       initialTab: safeTab,
       navigationSection: true,
+      onLogout: widget.onLogout == null ? null : _logOut,
     );
   }
   

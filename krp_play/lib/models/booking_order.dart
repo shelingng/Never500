@@ -58,6 +58,12 @@ String shortBookingReference(String reference) {
   return '${match.group(1) ?? ''}${match.group(2)!.toUpperCase()}';
 }
 
+/// The same for references inside a sentence, such as a notification.
+String shortenReferences(String text) => text.replaceAllMapped(
+  RegExp(r'KRP-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'),
+  (m) => shortBookingReference(m[0]!),
+);
+
 DateTime? _parseInstant(dynamic value) =>
     value == null ? null : DateTime.tryParse(value.toString())?.toUtc();
 
@@ -265,7 +271,13 @@ class BookingOrder {
       refundReadFailed: row['refund_read_failed'] == true,
       refunds: [
         for (final raw in (row['refunds'] as List? ?? const []))
-          OrderRefund.fromRow(Map<String, dynamic>.from(raw as Map)),
+          OrderRefund.fromRow(
+            Map<String, dynamic>.from(raw as Map),
+            viaHitpay: payments.any(
+              (p) =>
+                  p.isPaid && p.gateway == 'hitpay' && p.method != 'duitnow',
+            ),
+          ),
       ],
     );
   }

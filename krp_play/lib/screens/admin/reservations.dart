@@ -422,7 +422,7 @@ class AdminBookingsTabState extends State<AdminBookingsTab> {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(booking['ref'].toString()),
+        title: Text(shortBookingReference(booking['ref'].toString())),
         content: SizedBox(
           width: 480,
           child: SingleChildScrollView(
@@ -913,7 +913,7 @@ class AdminBookingsTabState extends State<AdminBookingsTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            item['ref'].toString(),
+                            shortBookingReference(item['ref'].toString()),
                             style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 16,
@@ -1086,7 +1086,7 @@ class AdminBookingsTabState extends State<AdminBookingsTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          item['ref'].toString(),
+                          shortBookingReference(item['ref'].toString()),
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
