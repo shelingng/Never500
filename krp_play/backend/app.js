@@ -53,6 +53,10 @@ const mailer = nodemailer.createTransport({
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
 });
 
+// `KRP-<uuid>` is shown to people as `KRP-3F9A2C1B`, the same as in the app.
+const shortReference = (reference) => String(reference).replace(
+    /^(KRP-)([0-9a-f]{8})-[0-9a-f-]{27}$/i, (_, prefix, first) => prefix + first.toUpperCase());
+
 // SCRUM-18: email the confirmation once. Runs after the booking is confirmed,
 // so a failure here never undoes the payment; it can be retried later.
 async function sendConfirmationEmail(bookingId) {
@@ -92,9 +96,9 @@ async function sendConfirmationEmail(bookingId) {
         await mailer.sendMail({
             from: `"KRP Play" <${process.env.SMTP_USER}>`,
             to: userData.user.email,
-            subject: `Booking confirmed: ${booking.booking_reference}`,
+            subject: `Booking confirmed: ${shortReference(booking.booking_reference)}`,
             text: [
-                `Your booking ${booking.booking_reference} is confirmed.`,
+                `Your booking ${shortReference(booking.booking_reference)} is confirmed.`,
                 '',
                 'Sessions:',
                 sessions,
@@ -320,7 +324,7 @@ async function sendBookingConfirmedNotification(booking) {
         : '';
 
     const title = 'Booking Confirmed!';
-    const message = `Your booking ${booking.booking_reference} for ${facilityName} (${sessionTime}) is confirmed.`;
+    const message = `Your booking ${shortReference(booking.booking_reference)} for ${facilityName} (${sessionTime}) is confirmed.`;
 
     // 3. 写入 Supabase public.notifications 表
     const { error: insertErr } = await supabase.from('notifications').insert({

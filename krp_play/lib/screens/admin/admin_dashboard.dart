@@ -1,3 +1,4 @@
+import '../../services/logout_cleanup.dart';
 import 'admin_inbox.dart';
 import 'package:flutter/material.dart';
 
@@ -120,10 +121,11 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 
   Future<void> _signOut() async {
-    await _inbox.currentState?.disablePush();
-    if (!mounted) return;
     _scaffoldKey.currentState?.closeDrawer();
-    widget.onLogout();
+    await cleanUpBeforeLogout(
+      () async => _inbox.currentState?.disablePush(),
+    );
+    if (mounted) widget.onLogout();
   }
 
   Widget _buildLogo() {

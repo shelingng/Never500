@@ -5,10 +5,14 @@
 const String studentRefundPolicy =
     'You can cancel a booking before you pay. Paid bookings cannot be '
     'cancelled or refunded by students. If KRP closes a session you paid for, '
-    'contact KRP to get your money back by bank transfer, '
-    "Touch 'n Go or cash.";
+    'HitPay automatically sends your money back to your original payment '
+    'method. If that is not possible, contact KRP to get it back by bank '
+    "transfer, Touch 'n Go or cash.";
 
-/// How KRP gave the money back. Refunds are never sent by the payment gateway.
+/// Shown to students whose refund needs KRP's help.
+const String krpContact = 'KRP Office: +60 7-553 3333';
+
+/// How KRP gave the money back by hand. HitPay refunds are in hitpay_refund.dart.
 /// Each method comes with the photo the admin should attach.
 const Map<String, String> manualRefundMethods = {
   "Touch 'n Go": "Attach a screenshot of the Touch 'n Go transfer.",
@@ -61,6 +65,8 @@ class OrderRefund {
   final String reason;
   final DateTime? createdAt;
   final DateTime? completedAt;
+  final bool viaHitpay; // HitPay can send it back to the original method
+  final bool hitpayWaiting; // HitPay was asked but has not confirmed yet
 
   const OrderRefund({
     this.itemId,
@@ -69,15 +75,23 @@ class OrderRefund {
     this.reason = '',
     this.createdAt,
     this.completedAt,
+    this.viaHitpay = false,
+    this.hitpayWaiting = false,
   });
 
-  factory OrderRefund.fromRow(Map<String, dynamic> row) => OrderRefund(
+  factory OrderRefund.fromRow(
+    Map<String, dynamic> row, {
+    bool viaHitpay = false,
+  }) => OrderRefund(
     itemId: row['booking_item_id']?.toString(),
     amount: num.tryParse(row['amount']?.toString() ?? '') ?? 0,
     status: (row['status'] ?? '').toString().trim().toLowerCase(),
     reason: (row['reason'] ?? '').toString().trim(),
     createdAt: DateTime.tryParse('${row['created_at']}'),
     completedAt: DateTime.tryParse('${row['completed_at']}'),
+    viaHitpay: viaHitpay,
+    hitpayWaiting:
+        row['status'] == 'processing' && row['hitpay_sent_at'] != null,
   );
 
   String get _money => 'RM${amount.toStringAsFixed(2)}';
@@ -97,7 +111,11 @@ class OrderRefund {
   String get title => isRefunded
       ? '$_money paid back'
       : isFailed
-      ? 'Refund $_money: not paid yet'
+      ? 'Refund $_money: delayed'
+      : hitpayWaiting
+      ? 'Refund $_money: being processed'
+      : viaHitpay
+      ? 'Refund $_money: coming'
       : 'You will get $_money back';
 
   /// What happens next. [formatDate] turns an instant into a readable date.
@@ -106,7 +124,13 @@ class OrderRefund {
       final on = completedAt == null ? '' : ' on ${formatDate(completedAt!)}';
       return 'KRP paid you back$on. See the Refund status tab for details.';
     }
-    if (isFailed) return 'Please contact KRP to get your money back.';
+    if (isFailed) {
+      return 'Please contact the KRP admin to get your money back. $krpContact';
+    }
+    if (hitpayWaiting || viaHitpay) {
+      return 'It goes back to your original payment method. '
+          'You do not need to do anything.';
+    }
     final due = createdAt?.add(refundDays);
     if (due != null && due.isBefore(now)) {
       return 'This was due by ${formatDate(due)}. Please contact KRP.';

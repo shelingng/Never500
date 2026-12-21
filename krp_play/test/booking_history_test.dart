@@ -415,4 +415,13 @@ void main() {
       expect(find.textContaining('Pay RM'), findsNothing);
     });
   });
+
+  test('long booking IDs are shortened inside a sentence', () {
+    expect(
+      shortenReferences(
+        'Your booking KRP-4c82ff2d-1383-4ec5-9b4d-7d662c7762b5 for Snooker is confirmed.',
+      ),
+      'Your booking KRP-4C82FF2D for Snooker is confirmed.',
+    );
+  });
 }

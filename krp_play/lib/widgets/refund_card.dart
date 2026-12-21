@@ -60,7 +60,9 @@ class _ProofDialogState extends State<_ProofDialog> {
 }
 
 /// SCRUM-32: one refund, with the same look for students and admins.
-/// Admins pass [student], [onRecord] and [onFailed].
+/// Admins pass [student], [onRecord] and [onFailed], and [onHitpay] when HitPay
+/// can send this refund (SCRUM-91). Leave [onRecord] out while HitPay should be
+/// tried first, so there is only one button.
 class RefundCard extends StatelessWidget {
   final String reference;
   final num amount;
@@ -76,6 +78,18 @@ class RefundCard extends StatelessWidget {
   final String? student;
   final VoidCallback? onRecord;
   final VoidCallback? onFailed;
+  final VoidCallback? onHitpay;
+  final String hitpayRefundId;
+  final String adminNote; // why HitPay said no; admins only
+
+  /// Paid through HitPay, so the money goes back to the original method.
+  final bool viaHitpay;
+
+  /// HitPay had not confirmed the student's payment; tried again later.
+  final bool hitpayLater;
+
+  /// HitPay was asked but has not confirmed yet, so it must not be paid by hand.
+  final bool hitpayWaiting;
 
   const RefundCard({
     super.key,
@@ -93,6 +107,12 @@ class RefundCard extends StatelessWidget {
     this.student,
     this.onRecord,
     this.onFailed,
+    this.onHitpay,
+    this.hitpayRefundId = '',
+    this.adminNote = '',
+    this.viaHitpay = false,
+    this.hitpayLater = false,
+    this.hitpayWaiting = false,
   });
 
   @override
@@ -109,14 +129,33 @@ class RefundCard extends StatelessWidget {
         ? (
             const Color(0xFFB13D35),
             Icons.error,
-            admin ? 'Could not refund' : 'Not paid yet, contact KRP',
+            !admin
+                ? 'Refund delayed'
+                : viaHitpay
+                ? 'HitPay refund failed'
+                : 'Could not refund',
           )
         : (
             const Color(0xFF946000),
             Icons.schedule,
-            admin ? 'To refund' : 'Contact KRP',
+            hitpayWaiting
+                ? (admin ? 'Waiting for HitPay' : 'Refund being processed')
+                : admin
+                ? 'To refund'
+                : viaHitpay
+                ? 'Refund coming'
+                : 'Contact KRP',
           );
-    final note = refunded ? remark : (failed ? failureReason : '');
+    final note = refunded
+        ? remark
+        : failed
+        ? [
+            if (!viaHitpay || admin) failureReason,
+            if (admin) adminNote,
+            if (!admin)
+              'Please contact the KRP admin to get your money back. $krpContact',
+          ].where((line) => line.isNotEmpty).join('\n')
+        : '';
 
     return Card(
       color: Colors.white,
@@ -194,6 +233,16 @@ class RefundCard extends StatelessWidget {
                             ),
                           ),
                         ],
+                        if (admin && refunded && hitpayRefundId.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            'HitPay refund ID: $hitpayRefundId',
+                            style: const TextStyle(
+                              color: Color(0xFF66756D),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                         if (refunded && proofPath.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
@@ -212,17 +261,110 @@ class RefundCard extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (onRecord != null && !refunded) ...[
+                if (admin && hitpayLater) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'This payment is too new for HitPay to refund. It is usually '
+                    'ready after a day or two. The app tries again by itself '
+                    'while an admin has it open.',
+                    style: TextStyle(color: ink, fontSize: 14),
+                  ),
+                ],
+                if (hitpayWaiting) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    admin
+                        ? 'HitPay has not confirmed this refund yet. Check it '
+                              'again before doing anything else.'
+                        : 'Your refund is being sent to your original payment '
+                              'method.',
+                    style: const TextStyle(color: ink, fontSize: 14),
+                  ),
+                ] else if (!admin && viaHitpay && !refunded && !failed) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Your money goes back to your original payment method. '
+                    'You do not need to do anything.',
+                    style: TextStyle(color: ink, fontSize: 14),
+                  ),
+                ] else if (!admin && !refunded && !failed) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Please contact KRP to arrange your refund. $krpContact',
+                    style: TextStyle(color: ink, fontSize: 14),
+                  ),
+                ],
+                if (!admin && viaHitpay && !failed) ...[
+                  const SizedBox(height: 12),
+                  for (final (done, step) in [
+                    (true, 'Session closed'),
+                    (hitpayWaiting || refunded, 'Refund sent'),
+                    (refunded, 'Refunded'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            done
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: done
+                                ? const Color(0xFF2E7D32)
+                                : const Color(0xFF9AA8A0),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            step,
+                            style: TextStyle(
+                              color: done ? ink : const Color(0xFF66756D),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                if (onHitpay != null && !refunded) ...[
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: onRecord,
+                    onPressed: onHitpay,
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF173F32),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
+                    icon: Icon(
+                      hitpayWaiting ? Icons.sync : Icons.undo,
+                      size: 18,
+                    ),
+                    label: Text(
+                      hitpayWaiting
+                          ? 'Check again'
+                          : failed
+                          ? 'Try HitPay again'
+                          : 'Refund with HitPay',
+                    ),
+                  ),
+                ],
+                if (onRecord != null && !refunded && !hitpayWaiting) ...[
+                  SizedBox(height: onHitpay == null ? 16 : 8),
+                  FilledButton.icon(
+                    onPressed: onRecord,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: onHitpay == null
+                          ? const Color(0xFF173F32)
+                          : const Color(0xFFEFF4EF),
+                      foregroundColor: onHitpay == null
+                          ? Colors.white
+                          : const Color(0xFF173F32),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
                     icon: const Icon(Icons.payments_outlined, size: 18),
-                    label: const Text('Record refund'),
+                    label: Text(
+                      onHitpay == null ? 'Record refund' : 'Refund manually',
+                    ),
                   ),
                   if (onFailed != null && !failed)
                     TextButton(

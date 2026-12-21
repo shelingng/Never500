@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../firebase_options.dart';
+import '../models/booking_order.dart' show shortenReferences;
+import '../models/refund_policy.dart' show krpContact;
 import '../platform/foreground_push.dart';
 import '../services/student_push_service.dart';
 
@@ -14,6 +16,7 @@ const studentAdmin19Kinds = [
   'refund_cancelled',
   'report_resolved',
   'refund_completed',
+  'refund_delayed',
 ];
 
 class StudentInbox extends StatefulWidget {
@@ -272,6 +275,7 @@ class StudentInboxState extends State<StudentInbox>
     }
     if (kind == 'report_resolved') return 'Report resolved';
     if (kind == 'refund_completed') return 'Refund completed';
+    if (kind == 'refund_delayed') return 'Refund delayed';
     if (kind == 'refund_cancelled') return 'Reserved session cancelled';
     if (kind == 'reminder_30m') return 'Session in 30 minutes';
     return 'Booking confirmed';
@@ -279,7 +283,7 @@ class StudentInboxState extends State<StudentInbox>
 
   String? detail(StudentAlert r) {
     if (r['message'] != null && r['message'].toString().trim().isNotEmpty) {
-      return r['message'].toString();
+      return shortenReferences(r['message'].toString());
     }
     if (r['kind'] == 'report_resolved') {
       return 'Your report has been resolved by management. Open Reports to view the response.';
@@ -287,8 +291,11 @@ class StudentInboxState extends State<StudentInbox>
     if (r['kind'] == 'refund_completed') {
       return 'Your refund has been marked as completed. Check Refund Status for details.';
     }
+    if (r['kind'] == 'refund_delayed') {
+      return 'Your refund could not be sent yet. Please contact the KRP admin to get your money back. $krpContact';
+    }
     if (r['kind'] == 'refund_cancelled') {
-      return 'A reserved session was cancelled by management. Your refund request was created and will be processed as soon as possible. Check Booking Records for updates.';
+      return 'A reserved session was cancelled by management. If you paid, your refund is being arranged. Check Refund Status for updates.';
     }
     return null;
   }
@@ -306,6 +313,12 @@ class StudentInboxState extends State<StudentInbox>
           icon: Icons.payments_outlined,
           bgColor: const Color(0xFF173F32),
           iconColor: const Color(0xFFD2F865),
+        );
+      case 'refund_delayed':
+        return (
+          icon: Icons.schedule,
+          bgColor: const Color(0xFFD97706),
+          iconColor: Colors.white,
         );
       case 'refund_cancelled':
         return (

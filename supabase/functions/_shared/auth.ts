@@ -36,3 +36,16 @@ export async function requireUser(req: Request): Promise<{ id: string; email: st
   if (error || !data.user) return json(401, { error: "Sign in to pay." });
   return { id: data.user.id, email: data.user.email ?? null };
 }
+
+// The database decides who is an admin, using the caller's own token.
+export async function requireAdmin(req: Request): Promise<{ id: string } | Response> {
+  const user = await requireUser(req);
+  if (user instanceof Response) return user;
+  const client = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: req.headers.get("Authorization")! } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await client.rpc("is_admin");
+  if (error || data !== true) return json(403, { error: "Only an admin can send refunds." });
+  return { id: user.id };
+}

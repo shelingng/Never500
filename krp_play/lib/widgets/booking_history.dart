@@ -678,7 +678,6 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                     'Session details unavailable'
                   else
                     'Booking refund',
-                  'Status · ${refund.status.replaceAll('_', ' ')}',
                   refund.why,
                   refund.nextStep(
                     now,

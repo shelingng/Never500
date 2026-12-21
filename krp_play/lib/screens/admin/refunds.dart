@@ -5,8 +5,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../models/booking_order.dart' show formatKlDate, formatSessionTime;
 import '../../models/refund_policy.dart';
+import '../../services/hitpay_refund.dart';
 import '../../services/refund_proof.dart';
 import '../../widgets/refund_card.dart';
+import 'hitpay_refund_dialog.dart';
 import 'refund_record_dialog.dart';
 import '../../widgets/pull_to_refresh.dart';
 
@@ -29,6 +31,14 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
   Timer? _refundRefreshTimer;
   String _selectedFilter = 'All';
   List<JsonMap> _refunds = [];
+
+  /// Refunds HitPay could not take just now, e.g. it is down. The admin may then
+  /// pay by hand. The database still blocks a refund HitPay already has.
+  final _hitpayTrouble = <String>{};
+
+  /// When each refund was last checked by itself, so HitPay is not asked too often.
+  final _hitpayChecked = <String, DateTime>{};
+  bool _hitpayChecking = false;
 
   @override
   void initState() {
@@ -222,6 +232,16 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
         };
       }).toList();
 
+      var payments = <JsonMap>[];
+      try {
+        payments = await HitpayRefund.loadPayments(enriched);
+      } catch (_) {
+        // The page still works with manual refunds only.
+      }
+      for (final r in enriched) {
+        r['_hitpay'] = HitpayRefund.available(r, payments);
+      }
+
       const priority = {
         'awaiting_action': 0,
         'processing': 1,
@@ -241,6 +261,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
       });
       if (mounted) {
         setState(() => _refunds = enriched);
+        unawaited(_continueHitpayRefunds());
       }
     } catch (e) {
       if (mounted) {
@@ -252,6 +273,106 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
       _refundFetchInFlight = false;
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _refundWithHitpay(
+    JsonMap refund, {
+    required String student,
+    required String session,
+  }) async {
+    final id = refund['id'].toString();
+    final status = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => HitpayRefundDialog(
+        refundReference: shortRefundReference(
+          (refund['refund_reference'] ?? id).toString(),
+        ),
+        amount: 'RM ${_parseAmount(refund['amount']).toStringAsFixed(2)}',
+        student: student,
+        session: session,
+        onSend: () => _sendHitpay(id),
+      ),
+    );
+    if (!mounted) return;
+    if (status != null) _showHitpayResult(status);
+    // Also after Cancel: a failed try may have changed the refund.
+    await _fetchRefunds();
+  }
+
+  Future<String> _sendHitpay(String id) async {
+    try {
+      return await HitpayRefund.send(id);
+    } catch (_) {
+      _hitpayTrouble.add(id);
+      rethrow;
+    }
+  }
+
+  /// Finishes refunds that only need time: ones HitPay has not confirmed, and ones
+  /// whose payment was too new. This tab stays alive while an admin is signed in.
+  Future<void> _continueHitpayRefunds() async {
+    if (_hitpayChecking) return;
+    _hitpayChecking = true;
+    try {
+      final now = DateTime.now();
+      for (final refund in _refunds.toList()) {
+        if (!mounted) return;
+        final id = refund['id'].toString();
+        final retryAt = DateTime.tryParse('${refund['hitpay_retry_at']}');
+        final due =
+            HitpayRefund.isWaiting(refund) ||
+            (HitpayRefund.isLater(refund) &&
+                refund['_hitpay'] == true &&
+                retryAt != null &&
+                retryAt.isBefore(now));
+        final last = _hitpayChecked[id];
+        if (!due ||
+            (last != null &&
+                now.difference(last) < const Duration(minutes: 2))) {
+          continue;
+        }
+        _hitpayChecked[id] = now;
+        try {
+          await HitpayRefund.send(id);
+        } catch (_) {
+          // The card still offers the buttons.
+        }
+      }
+    } finally {
+      _hitpayChecking = false;
+    }
+  }
+
+  /// Asks about a refund that was already sent. Nothing new to confirm.
+  Future<void> _checkHitpayRefund(JsonMap refund) async {
+    setState(() => _isLoading = true);
+    try {
+      final status = await HitpayRefund.send(refund['id'].toString());
+      if (mounted) _showHitpayResult(status);
+    } on HitpayRefundException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      if (mounted) await _fetchRefunds();
+    }
+  }
+
+  void _showHitpayResult(String status) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          status == 'refunded'
+              ? 'HitPay confirmed the refund.'
+              : status == 'later'
+              ? 'This payment is too new for HitPay. The app will try again.'
+              : 'HitPay has not confirmed the refund yet. Check it again soon.',
+        ),
+      ),
+    );
   }
 
   Future<String?> _askTextInput({
@@ -529,7 +650,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Pay refunds back by hand, then record them here with a photo.',
+                      'HitPay payments are refunded automatically when you close a session. Use a manual refund only when HitPay cannot do it.',
                       style: TextStyle(fontSize: 13.5, color: Colors.grey),
                     ),
                   ],
@@ -605,26 +726,54 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
                   (from[key] ?? '').toString().trim();
               final matric = text(details, 'matric');
               final name = text(details, 'studentName');
+              final student = matric.isEmpty ? name : '$name · $matric';
+              final session = _sessionLabel(
+                text(details, 'date'),
+                text(details, 'time'),
+              );
+              final status = text(refund, 'status').toLowerCase();
+              final waiting = HitpayRefund.isWaiting(refund);
+              final viaHitpay = refund['_hitpay'] == true;
+              // Only one button: manual appears once HitPay cannot do it.
+              final hitpayFirst =
+                  viaHitpay &&
+                  status != 'failed' &&
+                  !_hitpayTrouble.contains(refund['id'].toString());
 
               return RefundCard(
                 reference: (refund['refund_reference'] ?? refund['id'] ?? 'REF')
                     .toString(),
                 amount: _parseAmount(refund['amount']),
-                status: text(refund, 'status').toLowerCase(),
-                student: matric.isEmpty ? name : '$name · $matric',
+                status: status,
+                student: student,
                 facility: text(details, 'facility'),
-                session: _sessionLabel(
-                  text(details, 'date'),
-                  text(details, 'time'),
-                ),
+                session: session,
                 reason: text(refund, 'reason'),
                 remark: text(refund, 'manual_remark'),
                 proofPath: text(refund, 'proof_path'),
                 failureReason: text(refund, 'failure_reason'),
                 createdAt: DateTime.tryParse(text(refund, 'created_at')),
                 completedAt: DateTime.tryParse(text(refund, 'completed_at')),
-                onRecord: () => _updateStatus(refund, 'refunded'),
-                onFailed: () => _updateStatus(refund, 'failed'),
+                onRecord: hitpayFirst
+                    ? null
+                    : () => _updateStatus(refund, 'refunded'),
+                onFailed: viaHitpay
+                    ? null
+                    : () => _updateStatus(refund, 'failed'),
+                viaHitpay: viaHitpay,
+                adminNote: text(refund, 'admin_note'),
+                hitpayRefundId: text(refund, 'hitpay_refund_id'),
+                hitpayWaiting: waiting,
+                hitpayLater: HitpayRefund.isLater(refund),
+                onHitpay: waiting
+                    ? () => _checkHitpayRefund(refund)
+                    : viaHitpay
+                    ? () => _refundWithHitpay(
+                        refund,
+                        student: student,
+                        session: session,
+                      )
+                    : null,
               );
             }),
         ],

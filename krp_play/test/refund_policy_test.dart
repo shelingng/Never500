@@ -270,10 +270,10 @@ void main() {
     String date(DateTime d) => '${d.day}/${d.month}';
     final now = DateTime.utc(2026, 12, 16);
     const failed = OrderRefund(amount: 6, status: 'failed');
-    expect(failed.title, 'Refund RM6.00: not paid yet');
+    expect(failed.title, 'Refund RM6.00: delayed');
     expect(
       failed.nextStep(now, date),
-      'Please contact KRP to get your money back.',
+      'Please contact the KRP admin to get your money back. $krpContact',
     );
     final late = OrderRefund(
       amount: 6,
@@ -306,7 +306,7 @@ void main() {
       ),
     );
     await show(null);
-    expect(find.text('Not paid yet, contact KRP'), findsOneWidget);
+    expect(find.text('Refund delayed'), findsOneWidget);
     await show('Ali');
     expect(find.text('Payment failed, try again later'), findsOneWidget);
   });

@@ -161,7 +161,9 @@ class _ClosureDialogState extends State<ClosureDialog> {
           onPressed: canClose ? _close : null,
           child: Text(
             _busy && preview != null
-                ? 'Closing...'
+                ? (preview.affected.isEmpty
+                      ? 'Closing...'
+                      : 'Closing and refunding...')
                 : preview == null || preview.affected.isEmpty
                 ? 'Close sessions'
                 : 'Close and refund ${formatRinggit(preview.refundTotal)}',
@@ -231,7 +233,7 @@ class _ClosureDialogState extends State<ClosureDialog> {
       const Divider(height: 24),
       Row(
         children: [
-          const Expanded(child: Text('Total to refund by hand')),
+          const Expanded(child: Text('Total to refund')),
           Text(
             formatRinggit(preview.refundTotal),
             style: const TextStyle(
@@ -241,6 +243,12 @@ class _ClosureDialogState extends State<ClosureDialog> {
             ),
           ),
         ],
+      ),
+      const SizedBox(height: 8),
+      const Text(
+        'HitPay payments are refunded automatically when you close. This cannot '
+        'be undone. Other payments are paid back by hand.',
+        style: TextStyle(fontSize: 13),
       ),
     ]);
   }

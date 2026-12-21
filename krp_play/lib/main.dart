@@ -145,6 +145,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Future<dynamic>? _profileFuture;
   bool _paymentReturnHandled = false;
 
+  // Kept for the life of this screen. Asking for it again in build() starts from
+  // "waiting", which replaces the signed-in screen and closes its menu.
+  final _authChanges = Supabase.instance.client.auth.onAuthStateChange;
+
   // SCRUM-36: a reset link signed the user in; ask for a new password first.
   bool _recoveringPassword = false;
   StreamSubscription<AuthState>? _recoverySub;
@@ -172,7 +176,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   String? get _paymentReturnBookingId {
     if (_paymentReturnHandled) return null;
-    final routeName = ModalRoute.of(context)?.settings.name;
+    final routeName = ModalRoute.settingsOf(context)?.name;
     final fromRoute = routeName == null
         ? null
         : paymentReturnBookingId(Uri.parse(routeName));
@@ -193,7 +197,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Widget build(BuildContext context) {
     // Listen to Supabase authentication state changes
     return StreamBuilder(
-      stream: Supabase.instance.client.auth.onAuthStateChange,
+      stream: _authChanges,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
