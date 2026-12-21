@@ -59,128 +59,12 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
           .from('bookings')
           .select(
             '*, booking_items(id, price, status, '
-            'time_slots(id, status, slot_date, start_time, end_time, facilities(name)))',
+            'time_slots(id, slot_date, start_time, end_time, facilities(name)))',
           );
       return [for (final r in (rows as List)) JsonMap.from(r as Map)];
     } catch (_) {
       final rows = await supabase.from('bookings').select();
       return [for (final r in (rows as List)) JsonMap.from(r as Map)];
-    }
-  }
-
-  Future<void> _insertRefundSafely(JsonMap basePayload) async {
-    const candidateMethods = [
-      'bank_transfer',
-      'fpx',
-      'touch_n_go_ewallet',
-      'tng_ewallet',
-      'cash',
-      'manual',
-      'other',
-      null,
-    ];
-
-    Object? lastError;
-    for (final method in candidateMethods) {
-      try {
-        final attempt = JsonMap.from(basePayload);
-        attempt['refund_method'] = method;
-        await supabase.from('refunds').insert(attempt);
-        return;
-      } catch (e) {
-        lastError = e;
-        if (!e.toString().toLowerCase().contains('refunds_refund_method_check')) {
-          rethrow;
-        }
-      }
-    }
-    if (lastError != null) throw lastError;
-  }
-
-  bool _hasClosedSlot(JsonMap booking) {
-    final items = booking['booking_items'];
-    if (items is! List) return false;
-    for (final rawItem in items) {
-      if (rawItem is! Map) continue;
-      final itemStatus = (rawItem['status'] ?? '').toString().trim().toLowerCase();
-      if (itemStatus.startsWith('closed') || itemStatus.contains('maintenance')) {
-        return true;
-      }
-      final slot = rawItem['time_slots'];
-      if (slot is Map) {
-        final slotStatus = (slot['status'] ?? '').toString().trim().toLowerCase();
-        if (slotStatus.startsWith('closed') || slotStatus.contains('maintenance')) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  Future<void> _syncClosedBookingsToRefunds(List<JsonMap> allBookings) async {
-    final existingRefunds = await supabase.from('refunds').select('booking_id');
-
-    final refundedBookingIds = <String>{};
-    for (final r in (existingRefunds as List)) {
-      final bid = (r as Map)['booking_id']?.toString().trim();
-      if (bid != null && bid.isNotEmpty) {
-        refundedBookingIds.add(bid);
-      }
-    }
-
-    for (final b in allBookings) {
-      final status = (b['status'] ?? '').toString().trim().toLowerCase();
-      final refCodeBooking =
-          (b['booking_reference'] ?? '').toString().trim().toUpperCase();
-      final bookingId = b['id']?.toString().trim() ?? '';
-      if (bookingId.isEmpty) continue;
-
-      final isEmptyAdminBlock = refCodeBooking.startsWith('ADMIN-');
-      final isPaidOrConfirmed =
-          status == 'confirmed' || status == 'paid' || status.startsWith('closed');
-      final isClosedBooking =
-          status.startsWith('closed') || (isPaidOrConfirmed && _hasClosedSlot(b));
-
-      if (isClosedBooking &&
-          !isEmptyAdminBlock &&
-          !refundedBookingIds.contains(bookingId)) {
-        final amount = _parseAmount(b['total_amount'] ?? b['amount']);
-        final nowIso = DateTime.now().toUtc().toIso8601String();
-        final adminId = supabase.auth.currentUser?.id;
-        final shortSuffix = bookingId.length >= 6
-            ? bookingId.substring(0, 6).toUpperCase()
-            : bookingId.toUpperCase();
-
-        String? paymentId = b['payment_id']?.toString().trim();
-        if (paymentId == null || paymentId.isEmpty) {
-          try {
-            final payRow = await supabase
-                .from('payments')
-                .select('id')
-                .eq('booking_id', bookingId)
-                .limit(1)
-                .maybeSingle();
-            paymentId = payRow?['id']?.toString().trim();
-          } catch (_) {}
-        }
-
-        final payload = <String, dynamic>{
-          'refund_reference': 'RF-$shortSuffix',
-          'booking_id': bookingId,
-          'amount': amount,
-          'reason': 'Facility closed by KRP Management: Maintenance',
-          'refund_channel': 'bank_transfer',
-          'status': 'awaiting_action',
-          if (paymentId != null && paymentId.isNotEmpty)
-            'payment_id': paymentId,
-          if (adminId != null) 'processed_by': adminId,
-          'created_at': nowIso,
-          'updated_at': nowIso,
-        };
-
-        await _insertRefundSafely(payload);
-        refundedBookingIds.add(bookingId);
-      }
     }
   }
 
@@ -277,15 +161,7 @@ class _AdminRefundsTabState extends State<AdminRefundsTab> {
     try {
       final bookingsRows = await _loadBookingsWithSlots();
 
-      try {
-        await _syncClosedBookingsToRefunds(bookingsRows);
-      } catch (syncError) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Sync refund warning: $syncError')),
-          );
-        }
-      }
+      // Refunds are created atomically by the server closure RPC.
 
       final rows = await supabase
           .from('refunds')

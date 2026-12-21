@@ -10,6 +10,12 @@ import '../services/student_push_service.dart';
 
 typedef StudentAlert = Map<String, dynamic>;
 
+const studentAdmin19Kinds = [
+  'refund_cancelled',
+  'report_resolved',
+  'refund_completed',
+];
+
 class StudentInbox extends StatefulWidget {
   final void Function(String kind, String sourceId) open;
   const StudentInbox({super.key, required this.open});
@@ -131,7 +137,7 @@ class StudentInboxState extends State<StudentInbox>
         if (active &&
             row != null &&
             row['is_read'] == false &&
-            row['kind'] == 'refund_cancelled' &&
+            studentAdmin19Kinds.contains(row['kind']) &&
             _foregroundSeen.add(id.toString())) {
           showForegroundPush(
             id.toString(),
@@ -154,8 +160,8 @@ class StudentInboxState extends State<StudentInbox>
           .eq('recipient', uid!)
           .eq('id', id)
           .maybeSingle();
-      if (active && row != null && row['kind'] == 'refund_cancelled') {
-        open(row);
+      if (active && row != null && studentAdmin19Kinds.contains(row['kind'])) {
+        open({...row, '_source': 'admin19_alerts'});
       }
     } catch (_) {
       if (active) load();
@@ -188,7 +194,7 @@ class StudentInboxState extends State<StudentInbox>
             .from('admin19_alerts')
             .select()
             .eq('recipient', uid!)
-            .eq('kind', 'refund_cancelled')
+            .inFilter('kind', studentAdmin19Kinds)
             .order('created_at', ascending: false)
             .order('id')
             .range(i, i + 199);
@@ -264,6 +270,8 @@ class StudentInboxState extends State<StudentInbox>
     if (r['title'] != null && r['title'].toString().trim().isNotEmpty) {
       return r['title'].toString();
     }
+    if (kind == 'report_resolved') return 'Report resolved';
+    if (kind == 'refund_completed') return 'Refund completed';
     if (kind == 'refund_cancelled') return 'Reserved session cancelled';
     if (kind == 'reminder_30m') return 'Session in 30 minutes';
     return 'Booking confirmed';
@@ -273,6 +281,12 @@ class StudentInboxState extends State<StudentInbox>
     if (r['message'] != null && r['message'].toString().trim().isNotEmpty) {
       return r['message'].toString();
     }
+    if (r['kind'] == 'report_resolved') {
+      return 'Your report has been resolved by management. Open Reports to view the response.';
+    }
+    if (r['kind'] == 'refund_completed') {
+      return 'Your refund has been marked as completed. Check Refund Status for details.';
+    }
     if (r['kind'] == 'refund_cancelled') {
       return 'A reserved session was cancelled by management. Your refund request was created and will be processed as soon as possible. Check Booking Records for updates.';
     }
@@ -281,6 +295,18 @@ class StudentInboxState extends State<StudentInbox>
 
   ({IconData icon, Color bgColor, Color iconColor}) _iconStyle(String kind) {
     switch (kind) {
+      case 'report_resolved':
+        return (
+          icon: Icons.task_alt,
+          bgColor: const Color(0xFF173F32),
+          iconColor: const Color(0xFFD2F865),
+        );
+      case 'refund_completed':
+        return (
+          icon: Icons.payments_outlined,
+          bgColor: const Color(0xFF173F32),
+          iconColor: const Color(0xFFD2F865),
+        );
       case 'refund_cancelled':
         return (
           icon: Icons.event_busy,
@@ -341,7 +367,7 @@ class StudentInboxState extends State<StudentInbox>
             .from('admin19_alerts')
             .update({'is_read': true})
             .eq('recipient', currentUid)
-            .eq('kind', 'refund_cancelled')
+            .inFilter('kind', studentAdmin19Kinds)
             .eq('is_read', false)
             .select();
         debugPrint('[StudentInbox] admin19_alerts updated: ${res1.length} rows');
