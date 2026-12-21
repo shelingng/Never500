@@ -345,7 +345,7 @@ class BookingService {
             'bookings!inner(user_id)',
           ).eq('bookings.user_id', user.id);
           if (cursor != null) query = query.gt('id', cursor);
-          return query.order('id').limit(200);
+          return query.order('id', ascending: true).limit(200);
         },
       );
       for (final r in refundRows) {
@@ -404,7 +404,7 @@ class BookingService {
         var query = _supabase.from('bookings')
             .select('$bookingColumns$payments').eq('user_id', userId);
         if (cursor != null) query = query.gt('id', cursor);
-        return query.order('id').limit(200);
+        return query.order('id', ascending: true).limit(200);
       },
     );
     try {

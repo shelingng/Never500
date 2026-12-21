@@ -132,13 +132,16 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
     );
     _activeOpenHandler = (kind, sourceId) {
       debugPrint('[FacilityInfo] ACTIVE HANDLER -> kind=$kind mounted=$mounted');
-      final subTab = kind == 'refund_cancelled' ? 2 : 1;
-      _pendingSelectedTab = 1;
-      _pendingBookingsSubTab = subTab;
+      final isReport = kind == 'report_resolved';
+      final targetTab = isReport ? 2 : 1;
+      final subTab =
+          kind == 'refund_cancelled' || kind == 'refund_completed' ? 2 : 1;
+      _pendingSelectedTab = targetTab;
+      _pendingBookingsSubTab = isReport ? null : subTab;
       if (!mounted) return;
       setState(() {
-        _selectedTab = 1;
-        _bookingsInitialTab = subTab;
+        _selectedTab = targetTab;
+        if (!isReport) _bookingsInitialTab = subTab;
       });
     };
   }
