@@ -12,7 +12,8 @@
     "test:report-photos": "node --test report_photos.test.mjs",
     "test:report-realtime": "node --test report_realtime.test.mjs",
     "test:hitpay-refund": "node --test hitpay_refund.test.mjs",
-    "test:cancel": "node --test cancel_pending_booking.test.mjs"
+    "test:cancel": "node --test cancel_pending_booking.test.mjs",
+    "test:booking-window": "node --test booking_window.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",
