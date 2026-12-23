@@ -46,6 +46,10 @@ void main() {
     await Supabase.initialize(
       url: 'http://127.0.0.1:9',
       publishableKey: 'test',
+      authOptions: const FlutterAuthClientOptions(
+        autoRefreshToken: false,
+        detectSessionInUri: false,
+      ),
       httpClient: MockClient((request) async {
         final profile = request.url.path.endsWith('/profiles');
         return http.Response(
@@ -58,6 +62,10 @@ void main() {
         );
       }),
     );
+  });
+
+  tearDownAll(() async {
+    await Supabase.instance.dispose();
   });
 
   Future<void> settle(WidgetTester tester) async {
