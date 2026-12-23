@@ -39,6 +39,22 @@ class _LocalReport {
 
 abstract class _ProfileSectionsState extends State<ProfileScreen> {
   bool _showReport = false;
+  final _reportFormKey = GlobalKey();
+
+  /// Shows the report form and scrolls it into view.
+  void _openReportForm() {
+    setState(() => _showReport = true);
+    _loadReportOrders();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final form = _reportFormKey.currentContext;
+      if (form != null && form.mounted) {
+        Scrollable.ensureVisible(
+          form,
+          duration: const Duration(milliseconds: 300),
+        );
+      }
+    });
+  }
   bool _orderListOpen = false;
   String _reportCategory = 'Booking Issue';
   String? _bookingId;
@@ -206,7 +222,10 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       children: [
         _card(
           color: const Color(0xFFEFF4EF),
-          child: const Text(studentRefundPolicy, style: TextStyle(height: 1.4)),
+          child: const Text(
+            refundStatusPolicy,
+            style: TextStyle(height: 1.4),
+          ),
         ),
         const SizedBox(height: 12),
         FutureBuilder<List<dynamic>>(
@@ -336,10 +355,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       const SizedBox(height: 12),
       if (!_showReport)
         FilledButton.icon(
-          onPressed: () {
-            setState(() => _showReport = true);
-            _loadReportOrders();
-          },
+          onPressed: _openReportForm,
           icon: const Icon(Icons.add),
           label: const Text('Create Report'),
           style: FilledButton.styleFrom(
@@ -408,15 +424,29 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
   Widget _reportForm() {
     final orders = _reportableOrders;
     final bookingValue = _linkedBookingId;
-    return _card(
+    return KeyedSubtree(
+      key: _reportFormKey,
+      child: _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'Create a report',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Create a report',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+              ),
+              TextButton(
+                onPressed: _isSubmittingReport
+                    ? null
+                    : () => setState(() => _showReport = false),
+                child: const Text('Cancel'),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           const Text('Report category',
             style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
@@ -565,6 +595,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                 : const Text('Submit report'),
           ),
         ],
+      ),
       ),
     );
   }
@@ -974,40 +1005,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         ),
       ],
     ),
-  );
-
-  Widget _info(IconData icon, String title, String value) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Row(
-          children: [
-            Icon(icon, color: const Color(0xFFC5F84B)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    value,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      const Divider(height: 1, color: Color(0xFF45635A)),
-    ],
   );
 
   Widget _empty(IconData icon, String title, String subtitle) => _card(

@@ -136,6 +136,8 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
       debugPrint('Booking history failed: $error');
       setState(() {
         _loading = false;
+        // A quiet refresh keeps the list it already shows.
+        if (keepList && _orders != null) return;
         _error =
             'Your bookings could not be loaded. Check your connection and try again.';
       });
@@ -700,112 +702,69 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
     );
   }
 
+  /// Unpaid booking: same clean layout as the payment result page.
   Widget _holdNotice(BookingOrder order) {
-    const amber = Color(0xFF8A6100);
     final opening = _opening.contains(order.id);
     final deadline = formatKlInstant(order.paymentDeadline!);
     // "24 Nov 2026, 3:05 PM" -> "3:05 PM" for the heading.
     final deadlineTime = deadline.split(', ').last;
 
     return Container(
-      margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF8E6),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFF3DFA8)),
+        color: const Color(0xFFF7F9F7),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E9E4)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFFE9B3),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.timer_outlined, size: 18, color: amber),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Pay before $deadlineTime',
-                      style: const TextStyle(
-                        color: amber,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Not paid yet. Slots are held until $deadline.',
-                      style: const TextStyle(color: amber, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          const Icon(Icons.hourglass_top, color: _green, size: 34),
+          const SizedBox(height: 8),
+          Text(
+            'Pay before $deadlineTime',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: _green,
+              fontSize: 19,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Your slot is held for you until then.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: _muted),
           ),
           const SizedBox(height: 14),
-          SizedBox(
-              height: 48,
-              child: FilledButton.icon(
-                key: ValueKey('pay-${order.id}'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: _green,
-                  foregroundColor: _lime,
-                  disabledBackgroundColor: _green.withValues(alpha: 0.6),
-                  disabledForegroundColor: Colors.white70,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  textStyle: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                onPressed: opening ? null : () => _payNow(order),
-                icon: opening
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white70,
-                        ),
-                      )
-                    : const Icon(Icons.lock_outline, size: 18),
-                label: Text(
-                  opening
-                      ? 'Opening...'
-                      : 'Pay ${formatRinggit(order.total)} now',
-                ),
-              ),
+          FilledButton.icon(
+            key: ValueKey('pay-${order.id}'),
+            onPressed: opening ? null : () => _payNow(order),
+            icon: opening
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white70,
+                    ),
+                  )
+                : const Icon(Icons.lock_outline, size: 18),
+            label: Text(
+              opening ? 'Opening...' : 'Pay ${formatRinggit(order.total)} now',
             ),
-            const SizedBox(height: 4),
-            Center(
-              child: TextButton.icon(
-                key: ValueKey('check-${order.id}'),
-                style: TextButton.styleFrom(foregroundColor: _green),
-                onPressed: opening ? null : _load,
-                icon: const Icon(Icons.refresh, size: 16),
-                label: const Text(
-                  "I've paid, check status",
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
-            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: ValueKey('check-${order.id}'),
+            onPressed: opening ? null : _load,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text("I've paid, check status"),
+          ),
+          const SizedBox(height: 10),
           const Text(
-            'SANDBOX / TEST PAYMENT. Opens the HitPay sandbox checkout.',
+            'SANDBOX / TEST PAYMENT',
             textAlign: TextAlign.center,
             style: TextStyle(color: _muted, fontSize: 11),
           ),

@@ -487,7 +487,11 @@ class AdminBookingsTabState extends State<AdminBookingsTab> {
                   ),
                   _detailRow(
                     'Method',
-                    paymentRows[i]['payment_method']?.toString() ??
+                    paymentMethodName(
+                          paymentRows[i]['hitpay_payment_method']
+                                  ?.toString() ??
+                              paymentRows[i]['payment_method']?.toString(),
+                        ) ??
                         'Not recorded',
                   ),
                   _detailRow(

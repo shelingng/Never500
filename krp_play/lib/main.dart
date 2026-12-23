@@ -11,6 +11,7 @@ import 'models/profile_edit.dart';
 import 'models/student_category.dart';
 import 'platform/app_url.dart';
 import 'platform/foreground_push.dart' show showBrowserNotification;
+import 'widgets/krp_theme.dart';
 import 'screens/admin/admin_dashboard.dart';
 import 'screens/facility_info_screen.dart';
 import 'screens/login_screen.dart';
@@ -115,6 +116,21 @@ class KrpPlayApp extends StatelessWidget {
           seedColor: const Color(0xFF103B2B),
           primary: const Color(0xFF103B2B),
           secondary: const Color(0xFFD2F865),
+        ),
+        // One button style everywhere: pill shaped, 48 high (like the
+        // payment result page).
+        filledButtonTheme: FilledButtonThemeData(style: krpPillButton(filled: true)),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: krpPillButton(filled: true),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: krpPillButton(filled: false),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFF103B2B),
+            textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          ),
         ),
       ),
       onGenerateRoute: _appRoute,

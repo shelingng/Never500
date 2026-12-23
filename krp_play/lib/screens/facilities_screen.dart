@@ -515,21 +515,18 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         backgroundColor: primaryGreen,
         foregroundColor: Colors.white,
         elevation: 0,
+        // Leaves the booking page. The "Back" link in the step header goes
+        // to the previous step instead.
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+          tooltip: 'Leave booking',
           onPressed: () {
             if (_isReserving || _cancellingPayment) return;
-            if (currentStep > 1 &&
-                !reservationCreated &&
-                _pendingBookingId == null) {
-              setState(() => currentStep -= 1);
-            } else {
-              // Save before Home becomes visible again.
-              widget.onCartSaved?.call(
-                reservationCreated ? <Booking>[] : List<Booking>.of(cartItems),
-              );
-              Navigator.of(context).pop();
-            }
+            // Save before Home becomes visible again.
+            widget.onCartSaved?.call(
+              reservationCreated ? <Booking>[] : List<Booking>.of(cartItems),
+            );
+            Navigator.of(context).pop();
           },
         ),
         title: Row(
@@ -553,9 +550,11 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           ],
         ),
       ),
-      body: Center(
+      // Starts at the top, like a normal page (no floating card).
+      body: Align(
+        alignment: Alignment.topCenter,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: _buildCurrentStepCard(),
@@ -1012,9 +1011,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: primaryGreen,
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
                       ),
                       onPressed:
                           _isLoadingAvailability ||
@@ -1059,7 +1055,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       style: OutlinedButton.styleFrom(
         foregroundColor: primaryGreen,
         side: const BorderSide(color: Color(0xFFCBD8D0)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       child: const Text('Cancel edit'),
     );
@@ -1081,7 +1076,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         backgroundColor: primaryGreen,
         foregroundColor: Colors.white,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
     return Column(
@@ -1422,50 +1416,37 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     );
   }
 
+  /// Same look as the Pay bar on step 3: one full-width pill button.
   Widget _buildCartBar() {
+    final count = cartItems.length;
+    final summary =
+        '$count ${count == 1 ? 'item' : 'items'} · RM${cartTotal.toStringAsFixed(2)}';
     return SafeArea(
-      minimum: const EdgeInsets.only(bottom: 80),
-      child: Container(
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-        decoration: BoxDecoration(
-          color: primaryGreen,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.12),
-              blurRadius: 12,
-              offset: const Offset(0, -3),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${cartItems.length} items · RM${cartTotal.toStringAsFixed(2)}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
+        child: SizedBox(
+          height: 50,
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: _editingCartItemId != null
+                ? _cancelCartEdit
+                : () => setState(() => currentStep = 3),
+            child: Row(
+              children: [
+                Text(_editingCartItemId == null ? 'View order' : 'Cancel edit'),
+                const Spacer(),
+                Text(
+                  summary,
+                  style: const TextStyle(
+                    color: Color(0xFFD2F865),
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 6),
+                const Icon(Icons.arrow_forward, size: 18),
+              ],
             ),
-            ElevatedButton(
-              onPressed: _editingCartItemId != null
-                  ? _cancelCartEdit
-                  : () => setState(() => currentStep = 3),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: primaryGreen,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
-                ),
-              ),
-              child: Text(
-                _editingCartItemId == null ? 'View order' : 'Cancel edit',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -1482,17 +1463,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             onPressed: cartItems.isEmpty
                 ? null
                 : () => setState(() => currentStep = 4),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryGreen,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: Text(
-              'Pay RM${cartTotal.toStringAsFixed(2)}',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-            ),
+            child: Text('Pay RM${cartTotal.toStringAsFixed(2)}'),
           ),
         ),
       ),
@@ -1654,26 +1625,16 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: SizedBox(
-        width: double.infinity,
-        height: 46,
-        child: OutlinedButton(
-          onPressed: (_isReserving || _cancellingPayment || _checkingPayment)
-              ? null
-              : _cancelPendingCheckout,
-          style: OutlinedButton.styleFrom(
-            foregroundColor: const Color(0xFFB13D35),
-            side: const BorderSide(color: Color(0xFFB13D35)),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          child: Text(
-            _cancellingPayment ? 'Cancelling...' : 'Cancel Booking',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
+      padding: const EdgeInsets.only(top: 4),
+      child: TextButton(
+        onPressed: (_isReserving || _cancellingPayment || _checkingPayment)
+            ? null
+            : _cancelPendingCheckout,
+        style: TextButton.styleFrom(
+          foregroundColor: const Color(0xFFB13D35),
+          minimumSize: const Size.fromHeight(44),
         ),
+        child: Text(_cancellingPayment ? 'Cancelling...' : 'Cancel booking'),
       ),
     );
   }
@@ -1685,21 +1646,32 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Cancel pending payment?'),
-        content: const Text(
-          'This will cancel your pending booking and release your held time slot immediately.',
+        icon: const CircleAvatar(
+          radius: 26,
+          backgroundColor: Color(0xFFFDECEC),
+          child: Icon(Icons.event_busy, color: Color(0xFFB13D35), size: 28),
         ),
+        title: const Text('Cancel this booking?'),
+        content: const Text(
+          'You have not paid yet. Your slot will be freed for others and '
+          'your cart will be emptied.',
+          textAlign: TextAlign.center,
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actionsOverflowButtonSpacing: 8,
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Keep hold'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)),
+            child: const Text('Keep booking'),
           ),
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFB13D35),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB13D35),
+              minimumSize: const Size(120, 48),
             ),
-            child: const Text('Cancel payment'),
+            child: const Text('Yes, cancel'),
           ),
         ],
       ),
@@ -1717,11 +1689,13 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         _paymentDeadline = null;
         _checkoutRequestId = null;
         _reservedTotal = null;
-        currentStep = 3;
+        // Cancelled means gone: empty the cart and start again.
+        cartItems.clear();
+        currentStep = 1;
       });
-      _showMessage(
-        'Pending payment cancelled. Your slot hold has been released.',
-      );
+      widget.onCartSaved?.call(<Booking>[]);
+      unawaited(_fetchAvailability());
+      _showMessage('Booking cancelled. Your slot is free again.');
     } on PaymentException catch (e) {
       if (!mounted) return;
       _showMessage(e.message);
@@ -1745,7 +1719,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildPanelHeader('04 Payment & booking status'),
+          _buildPanelHeader('04 Payment'),
           Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -1809,7 +1783,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                     _buildSandboxBanner(),
                     const SizedBox(height: 12),
                     const Text(
-                      'Pay Now reserves the court for 10 minutes, then opens the HitPay sandbox checkout. The booking is confirmed only after the payment is verified.',
+                      'Pay Now holds your court for 10 minutes while you pay on HitPay.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF65756C)),
                     ),
                     const SizedBox(height: 20),
                     _buildPayNowButton(),
@@ -2030,9 +2006,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
               style: FilledButton.styleFrom(
                 backgroundColor: primaryGreen,
                 foregroundColor: lime,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
                 textStyle: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
@@ -2051,14 +2024,15 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   Widget _buildSandboxBanner() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: const Color(0xFFFFF4D6),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: const Color(0xFFE2B93B)),
       ),
       child: const Text(
         'SANDBOX / TEST PAYMENT',
+        textAlign: TextAlign.center,
         style: TextStyle(
           fontWeight: FontWeight.bold,
           letterSpacing: 0.4,
@@ -2076,9 +2050,6 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         style: ElevatedButton.styleFrom(
           backgroundColor: primaryGreen,
           foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
         ),
         onPressed: !_isReserving && !_cancellingPayment
             ? _reserveSelectedCart
@@ -2100,74 +2071,60 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     return '${kl.day} ${monthNames[kl.month - 1]} ${kl.year}, $hour:$minute ${kl.hour < 12 ? 'AM' : 'PM'} (MYT)';
   }
 
+  /// Slot held, not paid yet. Same clean layout as the payment result page.
   Widget _buildAwaitingPaymentPanel() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF8E6),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFF1D48A)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildSandboxBanner(),
-          const SizedBox(height: 8),
-          const Text(
-            'Your booking is temporarily reserved. Please complete your payment to confirm your booking.',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+    final total = (_reservedTotal ?? cartTotal).toStringAsFixed(2);
+    final deadline = _paymentDeadline == null
+        ? null
+        : _deadlineLabel(_paymentDeadline!).split(', ').last.replaceAll(
+            ' (MYT)',
+            '',
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildSandboxBanner(),
+        const SizedBox(height: 22),
+        Icon(Icons.hourglass_top, color: primaryGreen, size: 40),
+        const SizedBox(height: 10),
+        Text(
+          deadline == null ? 'Your slot is held' : 'Pay before $deadline',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: primaryGreen,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
           ),
-          const SizedBox(height: 8),
-          Text(
-            '$generatedBookingRef · RM${(_reservedTotal ?? cartTotal).toStringAsFixed(2)}',
-            style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '$generatedBookingRef · RM$total\n'
+          'Your slot is held until then. Pay on HitPay, then come back here.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFF65756C), height: 1.4),
+        ),
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          icon: Icon(
+            BookingService.opensCheckoutInCurrentTab
+                ? Icons.arrow_forward
+                : Icons.open_in_new,
+            size: 18,
           ),
-          const SizedBox(height: 4),
-          Text(
-            _paymentDeadline == null
-                ? 'Complete payment before your reservation expires, then return here to check its status.'
-                : 'Original payment deadline: ${_deadlineLabel(_paymentDeadline!)}. Resuming does not extend your hold.',
+          label: const Text('Proceed to Payment'),
+          onPressed: _openPaymentPage,
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: _checkingPayment || _cancellingPayment
+              ? null
+              : _checkPaymentStatus,
+          child: Text(
+            _checkingPayment ? 'Checking...' : "I've paid, check status",
           ),
-          const SizedBox(height: 8),
-          const Text(
-            'You will be redirected to HitPay to complete your payment. After payment, you will return to KRP PLAY.',
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryGreen,
-                foregroundColor: Colors.white,
-              ),
-              icon: Icon(
-                BookingService.opensCheckoutInCurrentTab
-                    ? Icons.arrow_forward
-                    : Icons.open_in_new,
-                size: 18,
-              ),
-              label: const Text('Proceed to Payment'),
-              onPressed: _openPaymentPage,
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: OutlinedButton(
-              onPressed: _checkingPayment || _cancellingPayment
-                  ? null
-                  : _checkPaymentStatus,
-              child: Text(
-                _checkingPayment ? 'Checking...' : "I've Paid – Check Payment Status",
-              ),
-            ),
-          ),
-          _buildCancelPendingButton(),
-        ],
-      ),
+        ),
+        _buildCancelPendingButton(),
+      ],
     );
   }
 
@@ -2424,31 +2381,75 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     });
     await _fetchAvailability();
     if (!mounted) return;
-    final details = unavailable
-        .map((item) {
-          final date = item.date;
-          final start = item.timeSlots.first.toString();
-          final end = _formatTime(
-            _minutesFor(start) + (item.timeSlots.length as int) * 60,
-          );
-          return '${item.facilityName} · ${date.day} ${monthNames[date.month - 1]} ${date.year} · $start–$end';
-        })
-        .join('\n\n');
+    final details = unavailable.map((item) {
+      final date = item.date;
+      final start = item.timeSlots.first.toString();
+      final end = _formatTime(
+        _minutesFor(start) + (item.timeSlots.length as int) * 60,
+      );
+      return (
+        item.facilityName.toString(),
+        '${date.day} ${monthNames[date.month - 1]} · $start – $end',
+      );
+    }).toList();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Selected slot is no longer available'),
+        icon: const CircleAvatar(
+          radius: 26,
+          backgroundColor: Color(0xFFFFF8E6),
+          child: Icon(Icons.event_busy, color: Color(0xFF8A6100), size: 28),
+        ),
+        title: const Text('Slot just taken'),
         content: SingleChildScrollView(
-          child: Text(
-            unavailable.isEmpty
-                ? 'A selected slot was booked or reserved before checkout. No payment was started. Please choose another slot.'
-                : '$details\n\nThese slots are booked, reserved or unavailable and have been removed from your cart. Other cart items are kept. No payment was started.',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (facility, time) in details)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF4F6F4),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        facility,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        time,
+                        style: const TextStyle(color: Color(0xFF66756D)),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 4),
+              Text(
+                details.isEmpty
+                    ? 'Someone booked this slot first. You were not charged.'
+                    : 'Someone booked ${details.length == 1 ? 'this slot' : 'these slots'} '
+                          'first, so we took ${details.length == 1 ? 'it' : 'them'} out of '
+                          'your cart. You were not charged.',
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
+        actionsAlignment: MainAxisAlignment.center,
         actions: [
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Choose another slot'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF1A332C),
+              minimumSize: const Size(200, 48),
+            ),
+            child: const Text('Pick another slot'),
           ),
         ],
       ),
@@ -2568,21 +2569,77 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     }
   }
 
+  /// Light step header: "STEP 2 OF 4", a bold title and a progress bar.
+  /// [title] looks like '02 Choose your court'.
   Widget _buildPanelHeader(String title) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: BoxDecoration(
-        color: primaryGreen,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
-      ),
-      child: Text(
-        title,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 18,
-          fontWeight: FontWeight.bold,
-        ),
+    final match = RegExp(r'^(\d+)\s+(.*)$').firstMatch(title);
+    final step = int.tryParse(match?.group(1) ?? '') ?? currentStep;
+    final text = match?.group(2) ?? title;
+    final canGoBack =
+        currentStep > 1 &&
+        !reservationCreated &&
+        _pendingBookingId == null &&
+        _editingCartItemId == null &&
+        !_isReserving;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, canGoBack ? 12 : 20, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (canGoBack)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('previous-step'),
+                onPressed: () => setState(() => currentStep -= 1),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 36),
+                  foregroundColor: const Color(0xFF65756C),
+                ),
+                icon: const Icon(Icons.chevron_left, size: 20),
+                label: const Text('Back'),
+              ),
+            ),
+          if (canGoBack) const SizedBox(height: 14),
+          Text(
+            'STEP $step OF 4',
+            style: const TextStyle(
+              color: Color(0xFF65756C),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.5,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            text,
+            style: const TextStyle(
+              color: Color(0xFF103B2B),
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              for (var i = 1; i <= 4; i++) ...[
+                if (i > 1) const SizedBox(width: 6),
+                Expanded(
+                  child: Container(
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: i <= step
+                          ? const Color(0xFF103B2B)
+                          : const Color(0xFFE2E9E4),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
       ),
     );
   }

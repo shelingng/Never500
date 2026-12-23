@@ -304,7 +304,7 @@ void main() {
 
       // Opens the first tab with records: Pending payment.
       expect(find.text('Awaiting payment'), findsOneWidget);
-      expect(find.textContaining('Slots are held until'), findsOneWidget);
+      expect(find.textContaining('Your slot is held'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('tab-cancelled')));
       await tester.pumpAndSettle();

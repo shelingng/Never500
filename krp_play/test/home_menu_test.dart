@@ -38,6 +38,24 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+
+    // Menu > Make a report opens the report form on the Reports page.
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('ADMIN CONSOLE'), findsNothing);
+    expect(find.text('Facing a problem?'), findsOneWidget);
+    await tester.tap(find.text('Make a report'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100)); // scroll to it
+    }
+    expect(find.text('Create a report'), findsOneWidget);
+    expect(find.text('Create a report').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Create a report'), findsNothing);
+    expect(find.text('Create Report'), findsOneWidget); // the Reports page
+
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

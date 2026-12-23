@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/profile_parts.dart';
 import '../models/booking.dart';
 import '../models/booking_order.dart';
 import '../models/refund_policy.dart';
@@ -36,6 +37,8 @@ class ProfileScreen extends StatefulWidget {
   final String? matric;
   final String? category;
   final int initialTab;
+  final int jumpCount; // changes when a notification asks to open initialTab
+  final int reportFormCount; // changes when the menu asks for the report form
   final bool navigationSection;
   final BookingService? bookingService; // overridable for tests
   final VoidCallback? onLogout; // shows a Log out button under the details
@@ -48,6 +51,8 @@ class ProfileScreen extends StatefulWidget {
     this.matric,
     this.category,
     this.initialTab = 0,
+    this.jumpCount = 0,
+    this.reportFormCount = 0,
     this.navigationSection = false,
     this.bookingService,
     this.onLogout,
@@ -82,17 +87,26 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
     _loadLiveBookings();
     _loadLiveReports();
-    _studentRefundTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted && _tab == 2) {
-        setState(() {});
-      }
+    _studentRefundTimer = Timer.periodic(const Duration(seconds: 5), (t) {
+      if (!mounted) return;
+      if (_tab == 2) setState(() {});
+      // Bookings also change while open (e.g. KRP closes a session), so
+      // reload them quietly every 15 seconds.
+      if (_tab == 1 && t.tick % 3 == 0) _history.currentState?.reload();
     });
   }
 
   @override
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialTab != widget.initialTab) {
+    if (oldWidget.jumpCount != widget.jumpCount) {
+      _history.currentState?.reload(); // a notification: show the latest
+    }
+    if (oldWidget.reportFormCount != widget.reportFormCount) {
+      _openReportForm();
+    }
+    if (oldWidget.initialTab != widget.initialTab ||
+        oldWidget.jumpCount != widget.jumpCount) {
       setState(() {
         _tab = widget.initialTab;
       });
@@ -223,16 +237,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 _personalDetails(),
                 if (widget.onLogout != null) ...[
                   const SizedBox(height: 20),
-                  OutlinedButton.icon(
-                    onPressed: widget.onLogout,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFB13D35),
-                      side: const BorderSide(color: Color(0xFFB13D35)),
-                      minimumSize: const Size.fromHeight(50),
-                    ),
-                    icon: const Icon(Icons.logout, size: 20),
-                    label: const Text('Log out'),
-                  ),
+                  ProfileLogoutButton(onPressed: widget.onLogout!),
                 ],
               ],
               if (widget.initialTab == 1 || widget.initialTab == 2) ...[
@@ -409,10 +414,40 @@ class _ProfileScreenState extends _ProfileSectionsState {
     ),
   );
 
-  Widget _personalDetails() => _card(
-    color: _editing ? Colors.white : const Color(0xFF23433A),
-    child: _editing
-        ? Column(
+  Widget _personalDetails() => !_editing
+      ? ProfileDetailsCard(
+          title: 'Personal details',
+          children: [
+            ProfileDetailRow(
+              icon: Icons.person_outline,
+              label: 'Full name',
+              value: _name.text,
+            ),
+            ProfileDetailRow(
+              icon: Icons.phone_outlined,
+              label: 'Contact number',
+              value: _contact.text,
+            ),
+            ProfileDetailRow(
+              icon: Icons.badge_outlined,
+              label: 'Matric number',
+              value: _matric.text,
+            ),
+            ProfileDetailRow(
+              icon: Icons.school_outlined,
+              label: 'Category',
+              value: _category,
+            ),
+            ProfileDetailRow(
+              icon: Icons.email_outlined,
+              label: 'Email',
+              value: widget.email,
+              last: true,
+            ),
+          ],
+        )
+      : _card(
+    child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
@@ -477,23 +512,6 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 ),
                 child: const Text('Save profile'),
               ),
-            ],
-          )
-        : Column(
-            children: [
-              _info(Icons.person_outline, 'Full Name', _name.text),
-              _info(
-                Icons.phone_outlined,
-                'Contact',
-                _contact.text.isEmpty ? 'Not provided' : _contact.text,
-              ),
-              _info(
-                Icons.badge_outlined,
-                'Matric',
-                _matric.text.isEmpty ? 'Not provided' : _matric.text,
-              ),
-              _info(Icons.school_outlined, 'Category', _category),
-              _info(Icons.email_outlined, 'Email', widget.email),
             ],
           ),
   );

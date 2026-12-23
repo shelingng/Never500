@@ -261,7 +261,7 @@ void main() {
       fake.offline = false;
       await tapText(tester, 'Operating hours could not be loaded. Retry');
       await tapText(tester, 'Badminton');
-      expect(find.text('02 Choose your court'), findsOneWidget);
+      expect(find.text('Choose your court'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -10,12 +10,41 @@ class StudentRefundList extends StatefulWidget {
 
   const StudentRefundList({super.key, required this.refunds});
 
+  /// Set by a notification's View button: true opens Refunded,
+  /// false opens Not refunded. Used once, then cleared.
+  static final ValueNotifier<bool?> requestedFilter = ValueNotifier(null);
+
   @override
   State<StudentRefundList> createState() => _StudentRefundListState();
 }
 
 class _StudentRefundListState extends State<StudentRefundList> {
   bool? _showRefunded; // null = show all
+
+  @override
+  void initState() {
+    super.initState();
+    _takeRequest();
+    StudentRefundList.requestedFilter.addListener(_onRequest);
+  }
+
+  @override
+  void dispose() {
+    StudentRefundList.requestedFilter.removeListener(_onRequest);
+    super.dispose();
+  }
+
+  void _takeRequest() {
+    final wanted = StudentRefundList.requestedFilter.value;
+    if (wanted == null) return;
+    _showRefunded = wanted;
+    StudentRefundList.requestedFilter.value = null;
+  }
+
+  void _onRequest() {
+    if (StudentRefundList.requestedFilter.value == null) return;
+    setState(_takeRequest);
+  }
 
   void _toggle(bool refunded) => setState(
     () => _showRefunded = _showRefunded == refunded ? null : refunded,

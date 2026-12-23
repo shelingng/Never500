@@ -289,16 +289,27 @@ class StudentInboxState extends State<StudentInbox>
       return 'Your report has been resolved by management. Open Reports to view the response.';
     }
     if (r['kind'] == 'refund_completed') {
-      return 'Your refund has been marked as completed. Check Refund Status for details.';
+      return 'Your money has been sent back.';
     }
     if (r['kind'] == 'refund_delayed') {
-      return 'Your refund could not be sent yet. Please contact the KRP admin to get your money back. $krpContact';
+      return 'Contact KRP to get your money back. $krpContact';
     }
     if (r['kind'] == 'refund_cancelled') {
-      return 'A reserved session was cancelled by management. If you paid, your refund is being arranged. Check Refund Status for updates.';
+      return 'KRP cancelled your session. Your refund is on the way.';
     }
     return null;
   }
+
+  /// The bottom popup: short enough to read at a glance. Full text is in the
+  /// notification list.
+  String popupText(StudentAlert r) => switch (r['kind']) {
+    'refund_completed' => 'Refund completed. Tap View.',
+    'refund_delayed' => 'Refund delayed. Please contact KRP.',
+    'refund_cancelled' => 'KRP cancelled your session. Tap View.',
+    'report_resolved' => 'Your report is resolved. Tap View.',
+    'reminder_30m' => 'Your session starts in 30 minutes.',
+    _ => title(r),
+  };
 
   ({IconData icon, Color bgColor, Color iconColor}) _iconStyle(String kind) {
     switch (kind) {
@@ -344,9 +355,7 @@ class StudentInboxState extends State<StudentInbox>
   void popup(StudentAlert row) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(detail(row) == null
-            ? title(row)
-            : '${title(row)} · ${detail(row)}'),
+        content: Text(popupText(row)),
         action: SnackBarAction(
           label: 'View',
           onPressed: () {

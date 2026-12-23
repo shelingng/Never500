@@ -135,6 +135,7 @@ class OrderPayment {
   final String status; // pending | paid | simulated_success
   final String? method; // fpx | touch_n_go_ewallet
   final String? gateway; // hitpay | prototype_demo | billplz (old)
+  final String? hitpayMethod; // what the student chose on HitPay
   final String? reference;
   final DateTime? paidAt;
   final num amount;
@@ -143,6 +144,7 @@ class OrderPayment {
     required this.status,
     this.method,
     this.gateway,
+    this.hitpayMethod,
     this.reference,
     this.paidAt,
     required this.amount,
@@ -153,13 +155,33 @@ class OrderPayment {
       status == 'simulated_success' || gateway == 'prototype_demo';
 
   String get methodLabel {
-    if (gateway == 'hitpay') return 'HitPay sandbox';
-    return switch (method) {
-      'fpx' => 'FPX online banking',
-      'touch_n_go_ewallet' => "Touch 'n Go eWallet",
-      _ => method ?? '-',
-    };
+    if (gateway == 'hitpay') {
+      final name = paymentMethodName(hitpayMethod ?? method);
+      return name == null ? 'HitPay sandbox' : '$name (HitPay sandbox)';
+    }
+    return paymentMethodName(method) ?? method ?? '-';
   }
+}
+
+/// The name students know for a payment method, e.g. `shopee_pay` is
+/// ShopeePay. Null when there is no method yet.
+String? paymentMethodName(String? code) {
+  final c = code?.trim().toLowerCase() ?? '';
+  if (c.isEmpty || c == 'awaiting_method') return null;
+  return switch (c) {
+    'fpx' => 'FPX online banking',
+    'touch_n_go' || 'touch_n_go_ewallet' => "Touch 'n Go eWallet",
+    'shopee_pay' => 'ShopeePay',
+    'shopee_pay_later' => 'SPayLater',
+    'grabpay_direct' || 'grabpay' => 'GrabPay',
+    'grabpay_paylater' => 'GrabPay PayLater',
+    'atome' || 'atome_qr' => 'Atome',
+    'duitnow' => 'DuitNow QR',
+    'card' => 'Card',
+    'paynow_online' => 'PayNow',
+    'cash' => 'Cash',
+    _ => c.replaceAll('_', ' '),
+  };
 }
 
 class BookingOrder {
@@ -247,6 +269,7 @@ class BookingOrder {
             status: (p['status'] ?? '').toString().toLowerCase(),
             method: p['payment_method']?.toString(),
             gateway: p['payment_gateway']?.toString(),
+            hitpayMethod: p['hitpay_payment_method']?.toString(),
             reference:
                 (p['transaction_reference'] ??
                         p['hitpay_payment_request_id'] ??
@@ -275,7 +298,9 @@ class BookingOrder {
             Map<String, dynamic>.from(raw as Map),
             viaHitpay: payments.any(
               (p) =>
-                  p.isPaid && p.gateway == 'hitpay' && p.method != 'duitnow',
+                  p.isPaid &&
+                  p.gateway == 'hitpay' &&
+                  (p.hitpayMethod ?? p.method) != 'duitnow',
             ),
           ),
       ],
@@ -305,8 +330,7 @@ class BookingOrder {
     final end = sessions.isEmpty
         ? createdAt
         : sessions.map((s) => s.endsAt).reduce((a, b) => a.isAfter(b) ? a : b);
-    return end != null &&
-        end.add(const Duration(days: 7)).isAfter(now.toUtc());
+    return end != null && end.add(const Duration(days: 7)).isAfter(now.toUtc());
   }
 
   /// Which history tab the order belongs to at [now].

@@ -119,7 +119,7 @@ void main() {
       await tapText(tester, 'Dart');
       await tapText(tester, 'Add to cart');
       await tapText(tester, 'View order');
-      expect(find.text('03 Your order'), findsOneWidget);
+      expect(find.text('Your order'), findsOneWidget);
       expect(find.text('Badminton'), findsOneWidget);
       expect(find.text('Dart'), findsOneWidget);
       expect(find.text('Pay RM9.00'), findsOneWidget);

@@ -52,6 +52,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  checkoutTestWidgets('Back goes one step, the top arrow leaves', (
+    tester,
+  ) async {
+    final fake = CheckoutFake();
+    await openPayment(tester, fake); // now on step 4
+    expect(find.text('STEP 4 OF 4'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('previous-step')));
+    await tester.pumpAndSettle();
+    expect(find.text('STEP 3 OF 4'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Leave booking'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FacilitiesScreen), findsNothing);
+  });
+
   checkoutTestWidgets('View my bookings opens Booking Records, not Home', (
     tester,
   ) async {
@@ -113,13 +128,13 @@ void main() {
         );
       await openPayment(tester, fake);
       await tapText(tester, 'Pay Now');
-      expect(find.text('02 Choose your court'), findsOneWidget);
-      expect(find.text('Selected slot is no longer available'), findsOneWidget);
+      expect(find.text('Choose your court'), findsOneWidget);
+      expect(find.text('Slot just taken'), findsOneWidget);
       expect(
-        find.textContaining('have been removed from your cart'),
+        find.textContaining('out of your cart'),
         findsOneWidget,
       );
-      await tapText(tester, 'Choose another slot');
+      await tapText(tester, 'Pick another slot');
       expect(find.text('Booked'), findsOneWidget);
       expect(find.text('In Cart'), findsNothing);
       expect(find.text('View order'), findsNothing);
@@ -139,10 +154,10 @@ void main() {
       await openPayment(tester, fake, addDart: true);
       await tapText(tester, 'Pay Now');
       expect(fake.submitted, hasLength(2));
-      expect(find.text('Selected slot is no longer available'), findsOneWidget);
+      expect(find.text('Slot just taken'), findsOneWidget);
       expect(find.textContaining('Badminton Court 01'), findsWidgets);
       expect(find.text('Booking confirmed!'), findsNothing);
-      await tapText(tester, 'Choose another slot');
+      await tapText(tester, 'Pick another slot');
       await tapText(tester, 'View order');
       expect(find.text('Badminton'), findsNothing);
       expect(find.text('Dart'), findsOneWidget);
