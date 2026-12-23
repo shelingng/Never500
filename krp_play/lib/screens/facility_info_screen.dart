@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../models/refund_policy.dart';
-import '../models/student_category.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/logout_cleanup.dart';
 import '../services/student_push_service.dart';
+import '../widgets/krp_sidebar.dart';
 import '../widgets/payment_receipt_banner.dart';
+import '../widgets/student_refund_list.dart';
 import 'facilities_screen.dart';
 import '../models/booking.dart';
 import 'profile_screen.dart';
@@ -44,7 +45,6 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   static const Color subtleBorder = Color(0xFFE2E9E4);
   static const Color paleGreen = Color(0xFFEDF4EF);
   static const Color pageBackground = Color(0xFFF4F6F4);
-  static const Color sidebarMuted = Color(0xFFA0B0A8);
 
   final _studentInbox = GlobalKey<StudentInboxState>();
   static void Function(String kind, String sourceId)? _activeOpenHandler;
@@ -70,6 +70,8 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
 
   int _selectedTab = 0;
   int _bookingsInitialTab = 1;
+  int _reportFormCount = 0; // bumps when the menu's Make a report is tapped
+  int _jumpCount = 0; // bumps on every notification View, so it always jumps
   int _currentCarouselIndex = 0;
 
   // Added Refresh Key for Real-Time Updates
@@ -143,12 +145,19 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
           }.contains(kind)
           ? 2
           : 1;
+      // Open the refund list on the box the student needs to see.
+      if (kind == 'refund_completed') {
+        StudentRefundList.requestedFilter.value = true;
+      } else if (kind == 'refund_delayed' || kind == 'refund_cancelled') {
+        StudentRefundList.requestedFilter.value = false;
+      }
       _pendingSelectedTab = targetTab;
       _pendingBookingsSubTab = isReport ? null : subTab;
       if (!mounted) return;
       setState(() {
         _selectedTab = targetTab;
         if (!isReport) _bookingsInitialTab = subTab;
+        _jumpCount++;
       });
     };
   }
@@ -395,172 +404,82 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: pageBackground,
-      drawer: Drawer(
-        backgroundColor: primaryGreen,
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: const BoxDecoration(color: Color(0xFF23433A)),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: accentLime,
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Icon(
-                            Icons.sports_tennis,
-                            color: primaryGreen,
-                            size: 23,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        const Text(
-                          'KRP PLAY',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    CircleAvatar(
-                      radius: 20,
-                      backgroundColor: accentLime,
-                      child: Text(
-                        widget.studentName.isNotEmpty
-                            ? widget.studentName
-                                  .trim()
-                                  .split(' ')
-                                  .map((w) => w.isNotEmpty ? w[0] : '')
-                                  .take(2)
-                                  .join()
-                                  .toUpperCase()
-                            : 'YX',
-                        style: TextStyle(
-                          color: primaryGreen,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      widget.studentName,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    Text(
-                      StudentCategory.labelFor(widget.category),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.8),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    _drawerItem(
-                      icon: Icons.home_outlined,
-                      title: 'Home',
-                      selected: _selectedTab == 0,
-                      onTap: () {
-                        Navigator.pop(context);
-                        setState(() => _selectedTab = 0);
-                      },
-                    ),
-                    _drawerItem(
-                      icon: Icons.calendar_month_outlined,
-                      title: 'Book a Facility',
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => FacilitiesScreen(
-                              category: widget.category,
-                              email: widget.email,
-                              studentName: widget.studentName,
-                              initialCart: _draftCart,
-                              onCartSaved: _saveDraftCart,
-                              restoredExpiredOrderIds: _restoredExpiredOrderIds,
-                            ),
-                          ),
-                        ).then((_) => setState(() => _refreshKey++));
-                      },
-                    ),
-                    _drawerItem(
-                      icon: Icons.receipt_long_outlined,
-                      title: 'My Bookings',
-                      selected: _selectedTab == 1,
-                      onTap: () {
-                        Navigator.pop(context);
-                        setState(() => _selectedTab = 1);
-                      },
-                    ),
-                    _drawerItem(
-                      icon: Icons.chat_bubble_outline,
-                      title: 'Reports',
-                      selected: _selectedTab == 2,
-                      onTap: () {
-                        Navigator.pop(context);
-                        setState(() => _selectedTab = 2);
-                      },
-                    ),
-                    _drawerItem(
-                      icon: Icons.person_outline,
-                      title: 'Profile',
-                      selected: _selectedTab == 3,
-                      onTap: () {
-                        Navigator.pop(context);
-                        setState(() => _selectedTab = 3);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              if (widget.onLogout != null) ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Divider(color: subtleBorder),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: ListTile(
-                    leading: const Icon(Icons.logout, color: Color(0xFFFF6B6B)),
-                    title: const Text(
-                      'Log out',
-                      style: TextStyle(color: Color(0xFFFF6B6B)),
-                    ),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _logOut();
-                    },
+      drawer: KrpSidebar(
+        sectionLabel: 'STUDENT MENU',
+        items: [
+          KrpSidebarItem(
+            icon: Icons.home_outlined,
+            title: 'Home',
+            selected: _selectedTab == 0,
+            onTap: () {
+              Navigator.pop(context);
+              setState(() => _selectedTab = 0);
+            },
+          ),
+          KrpSidebarItem(
+            icon: Icons.calendar_month_outlined,
+            title: 'Book a Facility',
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => FacilitiesScreen(
+                    category: widget.category,
+                    email: widget.email,
+                    studentName: widget.studentName,
+                    initialCart: _draftCart,
+                    onCartSaved: _saveDraftCart,
+                    restoredExpiredOrderIds: _restoredExpiredOrderIds,
                   ),
                 ),
-              ],
-            ],
+              ).then((_) => setState(() => _refreshKey++));
+            },
           ),
+          KrpSidebarItem(
+            icon: Icons.receipt_long_outlined,
+            title: 'My Bookings',
+            selected: _selectedTab == 1,
+            onTap: () {
+              Navigator.pop(context);
+              setState(() => _selectedTab = 1);
+            },
+          ),
+          KrpSidebarItem(
+            icon: Icons.chat_bubble_outline,
+            title: 'Reports',
+            selected: _selectedTab == 2,
+            onTap: () {
+              Navigator.pop(context);
+              setState(() => _selectedTab = 2);
+            },
+          ),
+          KrpSidebarItem(
+            icon: Icons.person_outline,
+            title: 'Profile',
+            selected: _selectedTab == 3,
+            onTap: () {
+              Navigator.pop(context);
+              setState(() => _selectedTab = 3);
+            },
+          ),
+        ],
+        // Opens the report form straight away on the Reports page.
+        footer: SidebarReportBox(
+          onReport: () {
+            Navigator.pop(context);
+            setState(() {
+              _selectedTab = 2;
+              _reportFormCount++;
+            });
+          },
         ),
+        onLogout: widget.onLogout == null
+            ? null
+            : () {
+                Navigator.pop(context);
+                _logOut();
+              },
       ),
       appBar: AppBar(
         backgroundColor: primaryGreen,
@@ -809,42 +728,13 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
       matric: widget.matric,
       category: widget.category,
       initialTab: safeTab,
+      jumpCount: _jumpCount,
+      reportFormCount: _reportFormCount,
       navigationSection: true,
       onLogout: widget.onLogout == null ? null : _logOut,
     );
   }
   
-  Widget _drawerItem({
-    required IconData icon,
-    required String title,
-    required VoidCallback onTap,
-    bool selected = false,
-  }) {
-    final foreground = selected ? primaryGreen : sidebarMuted;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      child: Material(
-        color: selected ? accentLime : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
-        child: ListTile(
-          selected: selected,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          leading: Icon(icon, color: foreground),
-          title: Text(
-            title,
-            style: TextStyle(
-              color: foreground,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
-          onTap: onTap,
-        ),
-      ),
-    );
-  }
-
   // Tell Flutter to refresh data upon returning from checkout
   Future<void> _openCreateBooking() async {
     await Navigator.push<void>(

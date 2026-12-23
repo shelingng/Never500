@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart' show DateUtils;
+
 /// Matches reserve_cart's whole-hour operating-schedule grid.
 /// This is selection guidance; the server still validates every reservation.
 class SessionSelection {
@@ -46,7 +48,7 @@ class SessionSelection {
       return 'This session is outside operating hours. Remove it from your order and choose a different start time or duration.';
     }
     if (message.contains('INVALID_DATE')) {
-      return 'Choose a booking date from today up to 30 days ahead.';
+      return BookingWindow.help;
     }
     return 'This session has already started or is no longer valid. Remove it from your order and choose a future session.';
   }
@@ -71,5 +73,31 @@ class SessionSelection {
       }
     }
     return null;
+  }
+}
+
+/// Students book from tomorrow up to 7 days ahead. The database checks the
+/// same rule (database/booking_window.sql).
+class BookingWindow {
+  static const daysAhead = 7;
+  static const help = 'You can book from tomorrow up to 7 days ahead.';
+
+  static DateTime first(DateTime now) =>
+      DateUtils.dateOnly(now).add(const Duration(days: 1));
+
+  static DateTime last(DateTime now) =>
+      DateUtils.dateOnly(now).add(const Duration(days: daysAhead));
+
+  static bool allows(DateTime date, DateTime now) {
+    final day = DateUtils.dateOnly(date);
+    return !day.isBefore(first(now)) && !day.isAfter(last(now));
+  }
+
+  /// [date] moved into the window, e.g. today becomes tomorrow.
+  static DateTime clamp(DateTime date, DateTime now) {
+    final day = DateUtils.dateOnly(date);
+    if (day.isBefore(first(now))) return first(now);
+    if (day.isAfter(last(now))) return last(now);
+    return day;
   }
 }

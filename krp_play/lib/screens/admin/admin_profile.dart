@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../widgets/profile_parts.dart';
+
 class AdminProfileTab extends StatefulWidget {
-  const AdminProfileTab({super.key});
+  final VoidCallback? onLogout; // shows a Log out button at the bottom
+
+  const AdminProfileTab({super.key, this.onLogout});
 
   @override
   State<AdminProfileTab> createState() => _AdminProfileTabState();
@@ -309,92 +313,88 @@ class _AdminProfileTabState extends State<AdminProfileTab> {
 
           const SizedBox(height: 20),
 
-          // Form Card
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.grey.shade200),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '— ADMIN ACCOUNT',
-                  style: TextStyle(
-                    color: Color(0xFF173F32),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 10,
-                    letterSpacing: 1,
+          // Details card: same look as the student Profile.
+          ProfileDetailsCard(
+            title: 'Personal details',
+            badge: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.green.shade50,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.verified_user_outlined,
+                    color: Colors.green,
+                    size: 16,
                   ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Profile & permissions',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  SizedBox(width: 4),
+                  Text(
+                    'Full access',
+                    style: TextStyle(
+                      color: Colors.green,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.green.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(
-                            Icons.verified_user_outlined,
-                            color: Colors.green,
-                            size: 16,
-                          ),
-                          SizedBox(width: 4),
-                          Text(
-                            'Full access',
-                            style: TextStyle(
-                              color: Colors.green,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
+                  ),
+                ],
+              ),
+            ),
+            children: _isEditing
+                ? [
+                    const SizedBox(height: 10),
+                    _buildTextField(
+                      'Full name',
+                      _nameController,
+                      !_isSaving,
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildTextField('Staff ID', _staffIdController, !_isSaving),
+                    const SizedBox(height: 16),
+                    _buildTextField(
+                      'Official email',
+                      _emailController,
+                      !_isSaving,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildTextField(
+                      'Contact number',
+                      _contactController,
+                      !_isSaving,
+                    ),
+                    const SizedBox(height: 16),
+                  ]
+                : [
+                    ProfileDetailRow(
+                      icon: Icons.person_outline,
+                      label: 'Full name',
+                      value: _nameController.text,
+                    ),
+                    ProfileDetailRow(
+                      icon: Icons.badge_outlined,
+                      label: 'Staff ID',
+                      value: _staffIdController.text,
+                    ),
+                    ProfileDetailRow(
+                      icon: Icons.email_outlined,
+                      label: 'Official email',
+                      value: _emailController.text,
+                    ),
+                    ProfileDetailRow(
+                      icon: Icons.phone_outlined,
+                      label: 'Contact number',
+                      value: _contactController.text,
+                      last: true,
                     ),
                   ],
-                ),
-                const SizedBox(height: 24),
-                _buildTextField(
-                  'Full name',
-                  _nameController,
-                  _isEditing && !_isSaving,
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 16),
-                _buildTextField(
-                  'Staff ID',
-                  _staffIdController,
-                  _isEditing && !_isSaving,
-                ),
-                const SizedBox(height: 16),
-                _buildTextField(
-                  'Official email',
-                  _emailController,
-                  _isEditing && !_isSaving,
-                ),
-                const SizedBox(height: 16),
-                _buildTextField(
-                  'Contact number',
-                  _contactController,
-                  _isEditing && !_isSaving,
-                ),
-              ],
-            ),
           ),
+          if (widget.onLogout != null) ...[
+            const SizedBox(height: 20),
+            ProfileLogoutButton(onPressed: widget.onLogout!),
+          ],
         ],
       ),
     );

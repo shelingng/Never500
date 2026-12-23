@@ -9,6 +9,13 @@ const String studentRefundPolicy =
     'method. If that is not possible, contact KRP to get it back by bank '
     "transfer, Touch 'n Go or cash.";
 
+/// The short version at the top of Refund status.
+const String refundStatusPolicy =
+    'KRP refunds you if it closes or cancels a session you paid for, '
+    'e.g. for maintenance or an event. The money goes back to the account '
+    'you paid with. Check Not refunded / Refunded below. If your refund '
+    'stays in Not refunded, contact KRP Play for a manual refund.';
+
 /// Shown to students whose refund needs KRP's help.
 const String krpContact = 'KRP Office: +60 7-553 3333';
 

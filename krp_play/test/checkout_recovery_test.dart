@@ -169,7 +169,7 @@ void main() {
     (tester) async {
       final fake = RecoveryFake()..saved = savedOrder(expired: true);
       await showCheckout(tester, fake);
-      expect(find.text('02 Choose your court'), findsOneWidget);
+      expect(find.text('Choose your court'), findsOneWidget);
       expect(find.text('View order'), findsOneWidget);
       expect(fake.resumedIds, isEmpty);
       expect(fake.keys, isEmpty);
@@ -182,7 +182,7 @@ void main() {
       final fake = RecoveryFake()..failRecovery = true;
       await showCheckout(tester, fake);
       expect(find.text('Retry checkout recovery'), findsOneWidget);
-      expect(find.text('01 Choose your sport'), findsNothing);
+      expect(find.text('Choose your sport'), findsNothing);
       fake.failRecovery = false;
       await tapText(tester, 'Retry checkout recovery');
       expect(find.text('Resume payment'), findsOneWidget);

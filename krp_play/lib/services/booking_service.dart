@@ -93,24 +93,48 @@ class BookingService {
       return true;
     }
 
-    final updatedRows = await _supabase
-        .from('bookings')
-        .update({'status': 'cancelled'})
-        .eq('id', bookingId)
-        .eq('user_id', userId)
-        .eq('status', 'pending_payment')
-        .select('id');
+    // No backend: ask HitPay first, so a booking already paid in another tab
+    // is never cancelled. Then the database cancels it (students cannot
+    // update bookings themselves). See database/cancel_pending_booking.sql.
+    final check = await getHitpayPaymentStatus(bookingId);
+    final blocked = cancelBlockReason(check);
+    if (blocked != null) throw PaymentException(blocked);
 
-    if ((updatedRows as List).isEmpty) return false;
-
+    final String result;
     try {
-      await _supabase
-          .from('booking_items')
-          .update({'status': 'cancelled'})
-          .eq('booking_id', bookingId);
-    } catch (_) {}
+      result = '${await _supabase.rpc(
+        'cancel_my_pending_booking',
+        params: {'p_booking_id': bookingId},
+      )}';
+    } catch (_) {
+      throw const PaymentException(
+        'Could not cancel the booking. Please try again.',
+      );
+    }
+    return switch (result) {
+      'cancelled' || 'expired' => true,
+      'confirmed' => throw const PaymentException(
+        'This booking is already paid and confirmed.',
+      ),
+      _ => throw PaymentException('Could not cancel the booking ($result).'),
+    };
+  }
 
-    return true;
+  /// Why an unpaid booking must not be cancelled, from the HitPay status
+  /// check. Null means nothing was paid. Same rule as the backend.
+  static String? cancelBlockReason(Map<String, dynamic> status) {
+    final outcome = status['outcome']?.toString();
+    if (status['bookingStatus'] == 'confirmed') {
+      return 'This booking is already paid and confirmed.';
+    }
+    if (outcome == 'refund_required') {
+      return 'Payment was received but the booking could not be kept. A refund has been opened.';
+    }
+    const unpaid = {'pending', 'failed', 'expired', 'canceled', 'inactive'};
+    if (outcome != null && !unpaid.contains(outcome)) {
+      return 'Payment was received but needs checking. Please contact KRP.';
+    }
+    return null;
   }
 
   String? get checkoutUserId => _supabase.auth.currentUser?.id;
@@ -773,10 +797,12 @@ class BookingService {
           .where((p) => p['status'] == 'paid')
           .firstOrNull;
       final gateway = paid?['payment_gateway']?.toString();
-      final method = paid?['hitpay_payment_method']?.toString();
+      final method = paymentMethodName(
+        paid?['hitpay_payment_method']?.toString(),
+      );
       final label = switch (status) {
         'confirmed' => gateway == 'hitpay'
-            ? 'Paid & Confirmed · SANDBOX${method == null || method.isEmpty ? '' : ' · $method'}'
+            ? 'Paid & Confirmed · SANDBOX${method == null ? '' : ' · $method'}'
             : row['is_demo'] == true
             ? 'Demo paid & confirmed'
             : 'Paid & Confirmed',

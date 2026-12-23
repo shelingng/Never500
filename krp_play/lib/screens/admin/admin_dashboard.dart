@@ -1,4 +1,5 @@
 import '../../services/logout_cleanup.dart';
+import '../../widgets/krp_sidebar.dart';
 import 'admin_inbox.dart';
 import 'package:flutter/material.dart';
 
@@ -20,8 +21,6 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   static const _green = Color(0xFF173F32);
-  static const _lime = Color(0xFFD2F865);
-  static const _muted = Color(0xFFA6BBB1);
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
@@ -65,7 +64,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       AdminBookingsTab(key: _reservations),
       AdminReportsTab(key: _reports),
       const AdminRefundsTab(),
-      const AdminProfileTab(),
+      AdminProfileTab(onLogout: _signOut),
     ];
   }
 
@@ -128,138 +127,19 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     if (mounted) widget.onLogout();
   }
 
-  Widget _buildLogo() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 42, 24, 32),
-      child: Row(
-        children: [
-          Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: _lime,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(Icons.sports_tennis, color: _green, size: 31),
-          ),
-          const SizedBox(width: 16),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'KRP PLAY',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                SizedBox(height: 5),
-                Text(
-                  'SPORTS HUB',
-                  style: TextStyle(
-                    color: _muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 3,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDrawerItem(int index) {
-    final selected = _currentIndex == index;
-    final foreground = selected ? _green : _muted;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: selected ? _lime : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
-        child: ListTile(
-          selected: selected,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 8,
-          ),
-          leading: Icon(_icons[index], color: foreground, size: 26),
-          title: Text(
-            _titles[index],
-            style: TextStyle(
-              color: foreground,
-              fontSize: 16,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            ),
-          ),
-          onTap: () => _selectFromDrawer(index),
+  Widget _buildDrawer() => KrpSidebar(
+    sectionLabel: 'ADMIN CONSOLE',
+    items: [
+      for (var i = 0; i < _titles.length; i++)
+        KrpSidebarItem(
+          icon: _icons[i],
+          title: _titles[i],
+          selected: _currentIndex == i,
+          onTap: () => _selectFromDrawer(i),
         ),
-      ),
-    );
-  }
-
-  Widget _buildDrawer() {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final drawerWidth = screenWidth < 400 ? screenWidth * 0.88 : 340.0;
-
-    return Drawer(
-      width: drawerWidth,
-      backgroundColor: _green,
-      shape: const RoundedRectangleBorder(),
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildLogo(),
-            const Divider(height: 1, color: Color(0xFF315648)),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 28, 16, 16),
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 0, 0, 22),
-                    child: Text(
-                      'ADMIN CONSOLE',
-                      style: TextStyle(
-                        color: Color(0xFF78968A),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2.5,
-                      ),
-                    ),
-                  ),
-                  ...List.generate(_titles.length, _buildDrawerItem),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              child: ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                leading: const Icon(Icons.logout, color: _muted, size: 25),
-                title: const Text(
-                  'Sign out',
-                  style: TextStyle(color: _muted, fontSize: 16),
-                ),
-                onTap: _signOut,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    ],
+    onLogout: _signOut,
+  );
 
   @override
   Widget build(BuildContext context) {

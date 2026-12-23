@@ -39,6 +39,22 @@ void main() {
     expect(full([]), isTrue); // older booking without sessions
   });
 
+  test('bookings name the HitPay method the student used', () {
+    OrderPayment pay(String? m) => OrderPayment(
+      status: 'paid',
+      gateway: 'hitpay',
+      hitpayMethod: m,
+      amount: 5,
+    );
+    expect(
+      pay('touch_n_go').methodLabel,
+      "Touch 'n Go eWallet (HitPay sandbox)",
+    );
+    expect(pay('shopee_pay').methodLabel, 'ShopeePay (HitPay sandbox)');
+    expect(pay(null).methodLabel, 'HitPay sandbox');
+    expect(paymentMethodName('awaiting_method'), isNull);
+  });
+
   test('long refund references are shortened', () {
     expect(
       shortRefundReference('RF-SESSION-fbbacf77-d424-49c9-842a-0123456789ab'),
@@ -357,6 +373,20 @@ void main() {
     await tester.tap(find.text('Not refunded'));
     await tester.pumpAndSettle();
     expect(find.textContaining('No refunds waiting'), findsOneWidget);
+
+    // A "Refund completed" notification opens straight on Refunded.
+    await tester.pumpWidget(const SizedBox());
+    StudentRefundList.requestedFilter.value = true;
+    await show(['refunded', 'failed', 'x']);
+    expect(card('refunded'), findsOneWidget);
+    expect(card('failed'), findsNothing);
+    expect(StudentRefundList.requestedFilter.value, isNull);
+
+    // Same when the list is already open.
+    StudentRefundList.requestedFilter.value = false;
+    await tester.pump();
+    expect(card('failed'), findsOneWidget);
+    expect(card('refunded'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
