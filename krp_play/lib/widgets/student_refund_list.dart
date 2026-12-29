@@ -101,7 +101,7 @@ class _StudentRefundListState extends State<StudentRefundList> {
                   ? 'No refunds paid back yet.'
                   : 'No refunds waiting. You are all paid back.',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFF66756D)),
+              style: const TextStyle(color: Color(0xFF5F6E66)),
             ),
           ),
         ...shown,

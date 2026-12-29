@@ -15,7 +15,7 @@ import 'summary_tile.dart';
 const _green = Color(0xFF1A332C);
 const _darkGreen = Color(0xFF103B2B);
 const _lime = Color(0xFFC5F84B);
-const _muted = Color(0xFF66756D);
+const _muted = Color(0xFF5F6E66);
 const _divider = Color(0xFFE2E9E4);
 const _softBg = Color(0xFFF5F8F6);
 
@@ -805,14 +805,18 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                     color: _muted,
                   ),
                   const SizedBox(width: 6),
-                  Text(
+                  Flexible(
+                    child: Text(
                     order.shortReference,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: _green,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.5,
                     ),
+                  ),
                   ),
                   const SizedBox(width: 6),
                   const Icon(Icons.copy, size: 13, color: _muted),

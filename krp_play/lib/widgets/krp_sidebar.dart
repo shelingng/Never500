@@ -56,7 +56,7 @@ class KrpSidebar extends StatelessWidget {
                     child: Text(
                       sectionLabel,
                       style: const TextStyle(
-                        color: Color(0xFF78968A),
+                        color: Color(0xFFA6BBB1),
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 2.5,

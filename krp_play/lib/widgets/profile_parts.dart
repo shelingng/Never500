@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 // Shared by the student and admin Profile pages so both look the same.
 
 const _ink = Color(0xFF1A332C);
-const _muted = Color(0xFF66756D);
+const _muted = Color(0xFF5F6E66);
 const _iconGreen = Color(0xFF173F32);
 const _logoutRed = Color(0xFFB13D35);
 

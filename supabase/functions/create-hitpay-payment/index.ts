@@ -142,7 +142,8 @@ async function createRemoteCheckout(
   const payload: Record<string, unknown> = {
     amount: Number(amountCents) / 100,
     currency: "MYR",
-    purpose: `KRP court booking ${reference}`.slice(0, 255),
+    // Short reference for people to read; reference_number keeps the full one.
+    purpose: `KRP court booking ${shortReference(reference)}`.slice(0, 255),
     reference_number: reference,
     allow_repeated_payments: false,
     expires_after: expiry,
@@ -417,4 +418,10 @@ async function rpcText(
   const { data, error } = await supabase.rpc(name, args);
   if (error) throw new Error(error.message);
   return String(data ?? "");
+}
+
+/** "KRP-a77825f0-ba26-..." -> "KRP-A77825F0", same as the app's short reference. */
+function shortReference(reference: string): string {
+  const m = /^([A-Za-z]+-)?([0-9a-fA-F]{8})-[0-9a-fA-F]{4}-/.exec(reference);
+  return m ? `${m[1] ?? ""}${m[2].toUpperCase()}` : reference;
 }

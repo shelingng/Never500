@@ -41,7 +41,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
   static const Color primaryGreen = Color(0xFF1A332C);
   static const Color cardGreen = Colors.white;
   static const Color accentLime = Color(0xFFC5F84B);
-  static const Color mutedText = Color(0xFF66756D);
+  static const Color mutedText = Color(0xFF5F6E66);
   static const Color subtleBorder = Color(0xFFE2E9E4);
   static const Color paleGreen = Color(0xFFEDF4EF);
   static const Color pageBackground = Color(0xFFF4F6F4);
@@ -209,6 +209,7 @@ class _FacilityInfoScreenState extends State<FacilityInfoScreen> {
         ),
         actions: [
           TextButton(
+            autofocus: true, // Enter or Space closes the photo
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Close'),
           ),

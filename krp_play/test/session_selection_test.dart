@@ -226,7 +226,7 @@ void main() {
       await tapText(tester, 'Add to cart');
       await tapText(tester, 'View order');
       expect(find.text('6:00 PM - 7:00 PM'), findsOneWidget);
-      expect(find.text('Pay RM6.00'), findsOneWidget);
+      expect(find.text('Checkout · RM6.00'), findsOneWidget);
     },
   );
 
@@ -242,7 +242,7 @@ void main() {
     await tapText(tester, 'Add to cart');
     await tapText(tester, 'View order');
     expect(find.text('5:00 PM - 7:00 PM'), findsOneWidget);
-    await tapText(tester, 'Pay RM12.00');
+    await tapText(tester, 'Checkout · RM12.00');
     await tapText(tester, 'Pay Now');
     expect(fake.submitted.single.timeSlots, ['5:00 PM', '6:00 PM']);
     expect(fake.submitted.single.totalPrice, 12);

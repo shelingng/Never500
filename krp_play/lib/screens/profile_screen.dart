@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/photo_thumb_button.dart';
 import '../widgets/profile_parts.dart';
 import '../models/booking.dart';
 import '../models/booking_order.dart';
@@ -27,7 +28,7 @@ part 'profile_sections.dart';
 const _green = Color(0xFF1A332C);
 const _lime = Color(0xFFC5F84B);
 const _pale = _lime;
-const _muted = Color(0xFF66756D);
+const _muted = Color(0xFF5F6E66);
 const _divider = Color(0xFFE2E9E4);
 
 class ProfileScreen extends StatefulWidget {

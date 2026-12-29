@@ -52,7 +52,7 @@ class AdminMetricCard extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF65756C),
+                        color: Color(0xFF5F6E66),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -69,7 +69,7 @@ class AdminMetricCard extends StatelessWidget {
                       subtitle,
                       style: const TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF65756C),
+                        color: Color(0xFF5F6E66),
                       ),
                     ),
                   ],

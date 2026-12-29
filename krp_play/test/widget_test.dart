@@ -122,7 +122,7 @@ void main() {
       expect(find.text('Your order'), findsOneWidget);
       expect(find.text('Badminton'), findsOneWidget);
       expect(find.text('Dart'), findsOneWidget);
-      expect(find.text('Pay RM9.00'), findsOneWidget);
+      expect(find.text('Checkout · RM9.00'), findsOneWidget);
       expect(fake.keys, isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

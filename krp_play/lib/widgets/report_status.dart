@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/booking_order.dart' show formatKlInstant;
 
 const _ink = Color(0xFF1A332C);
-const _muted = Color(0xFF66756D);
+const _muted = Color(0xFF5F6E66);
 
 /// SCRUM-75: one look for a report status, on the student and admin pages.
 ({Color color, IconData icon, String hint}) reportStatusStyle(String status) =>

@@ -277,6 +277,7 @@ class AdminReportsTabState extends State<AdminReportsTab> {
               title: Text(title, overflow: TextOverflow.ellipsis),
               leading: IconButton(
                 icon: const Icon(Icons.close),
+                autofocus: true, // Enter or Space closes the photo
                 onPressed: () => Navigator.pop(ctx),
               ),
             ),

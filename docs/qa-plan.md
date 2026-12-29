@@ -30,6 +30,7 @@ Result: **Pass**, **Fail** or **Not run**. For manual tests add the date, your n
 | A05 | R09 | Cancelling never releases sessions that were just paid | `backend/test/cancel_booking.test.js` | Pass, 14 Dec 2026 |
 | A06 | R09 | Reopening an unfinished order does not reserve or charge twice | `checkout_recovery_test.dart` | Pass, 14 Dec 2026 |
 | A07 | R07, R08 | Two connections: one winner, and the losing cart rolls back | `database/tests/checkout.test.mjs` | Not run in this round (needs PostgreSQL) |
+| A08 | QA-05 | Main student screens fit phone and desktop sizes; colours readable; keyboard works | `screen_sizes_test.dart`, `contrast_test.dart`, see [usability-performance-check.md](usability-performance-check.md) | Pass, 29 Dec 2026 |
 
 ### Manual
 
