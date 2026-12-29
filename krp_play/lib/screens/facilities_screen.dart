@@ -977,7 +977,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                                 '$formattedDate · $timeRangeString',
                                 style: const TextStyle(
                                   fontSize: 12,
-                                  color: Color(0xFF65756C),
+                                  color: Color(0xFF5F6E66),
                                 ),
                               ),
                             ],
@@ -1087,7 +1087,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
       children: [
         const Text(
           'Your order changes only when you save.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF65756C)),
+          style: TextStyle(fontSize: 12, color: Color(0xFF5F6E66)),
         ),
         const SizedBox(height: 14),
         LayoutBuilder(
@@ -1437,10 +1437,17 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 : () => setState(() => currentStep = 3),
             child: Row(
               children: [
-                Text(_editingCartItemId == null ? 'View order' : 'Cancel edit'),
-                const Spacer(),
+                Expanded(
+                  child: Text(
+                    _editingCartItemId == null ? 'View order' : 'Cancel edit',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Text(
                   summary,
+                  maxLines: 1,
                   style: const TextStyle(
                     color: Color(0xFFD2F865),
                     fontWeight: FontWeight.w600,
@@ -1467,7 +1474,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
             onPressed: cartItems.isEmpty
                 ? null
                 : () => setState(() => currentStep = 4),
-            child: Text('Pay RM${cartTotal.toStringAsFixed(2)}'),
+            child: Text('Checkout · RM${cartTotal.toStringAsFixed(2)}'),
           ),
         ),
       ),
@@ -1789,7 +1796,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                     const Text(
                       'Pay Now holds your court for 10 minutes while you pay on HitPay.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFF65756C)),
+                      style: TextStyle(color: Color(0xFF5F6E66)),
                     ),
                     const SizedBox(height: 20),
                     _buildPayNowButton(),
@@ -1827,7 +1834,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   Widget _buildPaymentSuccessCard() {
     const okGreen = Color(0xFF2E7D32);
-    const muted = Color(0xFF65756C);
+    const muted = Color(0xFF5F6E66);
     const lime = Color(0xFFC5F84B);
     const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     final shortRef = shortBookingReference(generatedBookingRef);
@@ -2102,10 +2109,10 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          '$generatedBookingRef · RM$total\n'
+          '${shortBookingReference(generatedBookingRef)} · RM$total\n'
           'Your slot is held until then. Pay on HitPay, then come back here.',
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Color(0xFF65756C), height: 1.4),
+          style: const TextStyle(color: Color(0xFF5F6E66), height: 1.4),
         ),
         const SizedBox(height: 18),
         FilledButton.icon(
@@ -2428,7 +2435,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                       const SizedBox(height: 2),
                       Text(
                         time,
-                        style: const TextStyle(color: Color(0xFF66756D)),
+                        style: const TextStyle(color: Color(0xFF5F6E66)),
                       ),
                     ],
                   ),
@@ -2516,6 +2523,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         );
       }
       setState(() => _paymentUrl = url);
+      // On web HitPay opens in this tab, so go straight there: no extra
+      // "Proceed to Payment" press. The button stays as a fallback.
+      if (BookingService.opensCheckoutInCurrentTab) await _openPaymentPage();
     } on PostgrestException catch (e) {
       if (!mounted) return;
       final conflict =
@@ -2599,7 +2609,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   minimumSize: const Size(0, 36),
-                  foregroundColor: const Color(0xFF65756C),
+                  foregroundColor: const Color(0xFF5F6E66),
                 ),
                 icon: const Icon(Icons.chevron_left, size: 20),
                 label: const Text('Back'),
@@ -2609,7 +2619,7 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
           Text(
             'STEP $step OF 4',
             style: const TextStyle(
-              color: Color(0xFF65756C),
+              color: Color(0xFF5F6E66),
               fontSize: 11,
               fontWeight: FontWeight.w700,
               letterSpacing: 1.5,

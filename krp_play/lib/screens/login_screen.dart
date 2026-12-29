@@ -254,11 +254,15 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _field(TextEditingController controller, String label, IconData icon, {bool email = false, bool obscure = false}) {
+    final isLast = controller == (isSignup ? confirmController : passwordController);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: TextFormField(
         controller: controller,
         obscureText: obscure,
+        // Enter moves to the next box; on the last box it logs in / signs up.
+        textInputAction: isLast ? TextInputAction.done : TextInputAction.next,
+        onFieldSubmitted: isLast && !isLoading ? (_) => submit() : null,
         keyboardType: email ? TextInputType.emailAddress : TextInputType.text,
         decoration: InputDecoration(
           labelText: label,

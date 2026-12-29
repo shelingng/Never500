@@ -39,7 +39,7 @@ class PaymentResultScreen extends StatefulWidget {
 class _PaymentResultScreenState extends State<PaymentResultScreen>
     with SingleTickerProviderStateMixin {
   static const _green = Color(0xFF103B2B);
-  static const _muted = Color(0xFF65756C);
+  static const _muted = Color(0xFF5F6E66);
   static const _page = Color(0xFFF4F6F4);
 
   late final BookingService _service = widget.bookingService ?? BookingService();

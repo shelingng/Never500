@@ -705,6 +705,7 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
         ),
         actions: [
           TextButton(
+            autofocus: true, // Enter or Space closes the photo
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Close'),
           ),
@@ -724,13 +725,13 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ClipRRect(
+                  Material(
+                    color: _pale,
                     borderRadius: BorderRadius.circular(10),
-                    child: Material(
-                      color: _pale,
-                      child: InkWell(
-                        onTap: () => _openPhoto(photo),
-                        child: SizedBox(
+                    child: PhotoThumbButton(
+                      radius: 10,
+                      onTap: () => _openPhoto(photo),
+                      child: SizedBox(
                           width: 128,
                           height: 96,
                           child: Image.memory(
@@ -742,7 +743,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                                 const Icon(Icons.broken_image_outlined),
                           ),
                         ),
-                      ),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -964,11 +964,10 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
       spacing: 8,
       runSpacing: 8,
       children: report.photos.map((photo) {
-        return GestureDetector(
+        // Not GestureDetector, so Tab + Enter can open it too.
+        return PhotoThumbButton(
           onTap: () => _openPhoto(photo),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: SizedBox(
+          child: SizedBox(
               width: 96,
               height: 72,
               child: Image.memory(
@@ -977,7 +976,6 @@ abstract class _ProfileSectionsState extends State<ProfileScreen> {
                 cacheWidth: 288,
               ),
             ),
-          ),
         );
       }).toList(),
     );
@@ -1134,6 +1132,7 @@ class _StoredReportPhotoState extends State<_StoredReportPhoto> {
       ),
       actions: [
         TextButton(
+          autofocus: true, // Enter or Space closes the photo
           onPressed: () => Navigator.pop(dialogContext),
           child: const Text('Close'),
         ),
@@ -1168,12 +1167,9 @@ class _StoredReportPhotoState extends State<_StoredReportPhoto> {
       return Semantics(
         button: url != null,
         label: widget.name,
-        child: GestureDetector(
+        child: PhotoThumbButton(
           onTap: url == null ? null : () => _open(url),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: SizedBox(width: 96, height: 72, child: child),
-          ),
+          child: SizedBox(width: 96, height: 72, child: child),
         ),
       );
     },

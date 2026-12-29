@@ -153,7 +153,7 @@ Future<void> openPayment(
     await tapText(tester, 'Add to cart');
   }
   await tapText(tester, 'View order');
-  await tapText(tester, addDart ? 'Pay RM9.00' : 'Pay RM6.00');
+  await tapText(tester, addDart ? 'Checkout · RM9.00' : 'Checkout · RM6.00');
   expect(
     fake.keys,
     isEmpty,

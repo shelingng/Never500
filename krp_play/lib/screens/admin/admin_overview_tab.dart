@@ -644,7 +644,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                 ),
                 Text(
                   '${rows.length} reservation${rows.length == 1 ? '' : 's'} · $_selectedView view',
-                  style: const TextStyle(color: Color(0xFF65756C)),
+                  style: const TextStyle(color: Color(0xFF5F6E66)),
                 ),
                 const SizedBox(height: 14),
                 Expanded(
@@ -727,7 +727,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                     '${b['facility_name'] ?? 'See booking details'} · ${overviewBookingLabel(b)}',
                                     style: const TextStyle(
                                       fontSize: 12,
-                                      color: Color(0xFF65756C),
+                                      color: Color(0xFF5F6E66),
                                     ),
                                   ),
                                   if (payment != null)
@@ -749,7 +749,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                       Text(
                                         "Booking · ${b['status'] ?? ''}",
                                         style: const TextStyle(
-                                          color: Color(0xFF65756C),
+                                          color: Color(0xFF5F6E66),
                                         ),
                                       ),
                                     ],

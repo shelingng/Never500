@@ -203,7 +203,7 @@ class RefundCard extends StatelessWidget {
                   Text(
                     reason,
                     style: const TextStyle(
-                      color: Color(0xFF66756D),
+                      color: Color(0xFF5F6E66),
                       fontSize: 12,
                     ),
                   ),
@@ -228,7 +228,7 @@ class RefundCard extends StatelessWidget {
                           Text(
                             'Paid back ${formatKlInstant(completedAt!)}',
                             style: const TextStyle(
-                              color: Color(0xFF66756D),
+                              color: Color(0xFF5F6E66),
                               fontSize: 12,
                             ),
                           ),
@@ -238,7 +238,7 @@ class RefundCard extends StatelessWidget {
                           SelectableText(
                             'HitPay refund ID: $hitpayRefundId',
                             style: const TextStyle(
-                              color: Color(0xFF66756D),
+                              color: Color(0xFF5F6E66),
                               fontSize: 12,
                             ),
                           ),
@@ -312,13 +312,13 @@ class RefundCard extends StatelessWidget {
                             size: 18,
                             color: done
                                 ? const Color(0xFF2E7D32)
-                                : const Color(0xFF9AA8A0),
+                                : const Color(0xFF7D8B84),
                           ),
                           const SizedBox(width: 8),
                           Text(
                             step,
                             style: TextStyle(
-                              color: done ? ink : const Color(0xFF66756D),
+                              color: done ? ink : const Color(0xFF5F6E66),
                               fontSize: 13,
                             ),
                           ),

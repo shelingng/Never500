@@ -84,7 +84,7 @@ void main() {
     await tapText(tester, 'Duration: 1 hour');
     await tapText(tester, 'Save changes');
     expect(find.byTooltip('Edit booking'), findsOneWidget);
-    expect(find.text('Pay RM12.00'), findsOneWidget);
+    expect(find.text('Checkout · RM12.00'), findsOneWidget);
     expect(fake.keys, isEmpty, reason: 'Editing does not reserve or charge');
   });
 
@@ -95,7 +95,7 @@ void main() {
     await editFirst(tester);
     await tapText(tester, 'Duration: 1 hour');
     await tapText(tester, 'Cancel edit');
-    expect(find.text('Pay RM6.00'), findsOneWidget);
+    expect(find.text('Checkout · RM6.00'), findsOneWidget);
     expect(find.byTooltip('Edit booking'), findsOneWidget);
   });
 
@@ -125,7 +125,7 @@ void main() {
     );
     expect(save.onPressed, isNull);
     await tapText(tester, 'Cancel edit');
-    expect(find.text('Pay RM12.00'), findsOneWidget);
+    expect(find.text('Checkout · RM12.00'), findsOneWidget);
     expect(find.byTooltip('Edit booking'), findsNWidgets(2));
   });
 
@@ -141,7 +141,7 @@ void main() {
       );
       expect(save.onPressed, isNull);
       await tapText(tester, 'Cancel edit');
-      expect(find.text('Pay RM6.00'), findsOneWidget);
+      expect(find.text('Checkout · RM6.00'), findsOneWidget);
     },
   );
 }

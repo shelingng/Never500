@@ -161,7 +161,7 @@ void main() {
       await tapText(tester, 'View order');
       expect(find.text('Badminton'), findsNothing);
       expect(find.text('Dart'), findsOneWidget);
-      expect(find.text('Pay RM3.00'), findsOneWidget);
+      expect(find.text('Checkout · RM3.00'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

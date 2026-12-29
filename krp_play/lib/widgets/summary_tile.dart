@@ -67,7 +67,7 @@ class SummaryTile extends StatelessWidget {
                     style: TextStyle(
                       color: selected
                           ? Colors.white70
-                          : const Color(0xFF66756D),
+                          : const Color(0xFF5F6E66),
                       fontSize: 12,
                     ),
                   ),
