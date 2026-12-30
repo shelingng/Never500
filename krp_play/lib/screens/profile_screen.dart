@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/password_rules.dart';
 import '../widgets/photo_thumb_button.dart';
 import '../widgets/profile_parts.dart';
 import '../models/booking.dart';
@@ -38,11 +39,11 @@ class ProfileScreen extends StatefulWidget {
   final String? matric;
   final String? category;
   final int initialTab;
-  final int jumpCount; // changes when a notification asks to open initialTab
-  final int reportFormCount; // changes when the menu asks for the report form
+  final int jumpCount;
+  final int reportFormCount;
   final bool navigationSection;
-  final BookingService? bookingService; // overridable for tests
-  final VoidCallback? onLogout; // shows a Log out button under the details
+  final BookingService? bookingService;
+  final VoidCallback? onLogout;
 
   const ProfileScreen({
     super.key,
@@ -83,7 +84,6 @@ class _ProfileScreenState extends _ProfileSectionsState {
     _name.text = widget.fullName ?? 'Ng She Ling';
     _contact.text = widget.contact ?? '';
     _matric.text = widget.matric ?? '';
-    // SCRUM-38: show the label for the stored value; never assume KRP.
     _category = StudentCategory.labelFor(widget.category);
 
     _loadLiveBookings();
@@ -91,8 +91,6 @@ class _ProfileScreenState extends _ProfileSectionsState {
     _studentRefundTimer = Timer.periodic(const Duration(seconds: 5), (t) {
       if (!mounted) return;
       if (_tab == 2) setState(() {});
-      // Bookings also change while open (e.g. KRP closes a session), so
-      // reload them quietly every 15 seconds.
       if (_tab == 1 && t.tick % 3 == 0) _history.currentState?.reload();
     });
   }
@@ -101,7 +99,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
   void didUpdateWidget(covariant ProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.jumpCount != widget.jumpCount) {
-      _history.currentState?.reload(); // a notification: show the latest
+      _history.currentState?.reload();
     }
     if (oldWidget.reportFormCount != widget.reportFormCount) {
       _openReportForm();
@@ -149,15 +147,18 @@ class _ProfileScreenState extends _ProfileSectionsState {
                   }
 
                   String uiCategory = 'Other';
-                  if (row['category'] == 'booking_issue')
+                  if (row['category'] == 'booking_issue') {
                     uiCategory = 'Booking Issue';
-                  if (row['category'] == 'payment_issue')
+                  }
+                  if (row['category'] == 'payment_issue') {
                     uiCategory = 'Payment Issue';
+                  }
                   if (row['category'] == 'facility_problem') {
                     uiCategory = 'Facility Problem';
                   }
-                  if (row['category'] == 'account_issue')
+                  if (row['category'] == 'account_issue') {
                     uiCategory = 'Account Issue';
+                  }
 
                   final createdAt = row['created_at'] != null
                       ? DateTime.parse(row['created_at'].toString()).toLocal()
@@ -198,7 +199,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
 
           _isLoadingReports = false;
         });
-        _loadStoredPhotos(); // SCRUM-57
+        _loadStoredPhotos();
       }
     } catch (e) {
       if (mounted) setState(() => _isLoadingReports = false);
@@ -448,7 +449,7 @@ class _ProfileScreenState extends _ProfileSectionsState {
           ],
         )
       : _card(
-    child: Column(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
@@ -475,7 +476,6 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 ),
               ),
               const SizedBox(height: 12),
-              const SizedBox(height: 12),
               TextFormField(
                 initialValue: widget.email,
                 readOnly: true,
@@ -486,7 +486,15 @@ class _ProfileScreenState extends _ProfileSectionsState {
                 ),
               ),
               const SizedBox(height: 12),
-              _input(_password, 'Password', Icons.lock_outline, obscure: true),
+              _input(
+                _password,
+                'Password',
+                Icons.lock_outline,
+                obscure: true,
+                onChanged: (_) => setState(() {}),
+              ),
+              if (_password.text.isNotEmpty)
+                PasswordChecklist(password: _password.text),
               _input(
                 _confirm,
                 'Confirm password',
@@ -515,12 +523,10 @@ class _ProfileScreenState extends _ProfileSectionsState {
               ),
             ],
           ),
-  );
+        );
 
   bool _savingProfile = false;
 
-  /// SCRUM-36: save to the database, then change the password if one was
-  /// typed. Each message says what really happened.
   void _saveProfile() async {
     if (_savingProfile) return;
     if (!_verified) {
@@ -535,7 +541,8 @@ class _ProfileScreenState extends _ProfileSectionsState {
           matric: _matric.text,
         ) ??
         (changePassword
-            ? validateNewPassword(_password.text, _confirm.text)
+            ? (PasswordRules.validate(_password.text) ??
+                validateNewPassword(_password.text, _confirm.text))
             : null);
     if (problem != null) {
       _message(problem);
@@ -598,12 +605,14 @@ class _ProfileScreenState extends _ProfileSectionsState {
     IconData icon, {
     bool obscure = false,
     TextInputType? keyboard,
+    ValueChanged<String>? onChanged,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextFormField(
       controller: controller,
       obscureText: obscure,
       keyboardType: keyboard,
+      onChanged: onChanged,
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(color: _muted),
@@ -624,17 +633,14 @@ class _ProfileScreenState extends _ProfileSectionsState {
     ),
   );
 
-  // SCRUM-48: saved orders with every session and payment, grouped into
-  // upcoming / pending / past / cancelled (lib/widgets/booking_history.dart).
   final _history = GlobalKey<BookingHistoryViewState>();
 
   Widget _myBookings() => BookingHistoryView(key: _history);
 
-  /// Pull down: reload what this page shows.
   Future<void> _refreshSection() async {
     if (_tab == 3) return _fetchLiveReports();
     await _history.currentState?.reload();
     await _loadLiveBookings();
-    if (mounted) setState(() {}); // the refund list loads again
+    if (mounted) setState(() {});
   }
 }

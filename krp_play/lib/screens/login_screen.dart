@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/student_category.dart';
 import '../services/auth_service.dart';
+import '../widgets/password_rules.dart';
 import 'forgot_password_dialog.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -23,7 +24,6 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  // Using standard GlobalKey to avoid generic bracket deletion
   final _formKey = GlobalKey();
   late final AuthService _authService = widget.authService ?? AuthService();
 
@@ -48,8 +48,10 @@ class _AuthScreenState extends State<AuthScreen> {
     super.initState();
     if (widget.completeProfile) {
       isSignup = true;
-      emailController.text = Supabase.instance.client.auth.currentUser?.email ?? '';
-      message = 'Your account exists, but your profile is incomplete. Please fill in your details and enter your existing password to continue.';
+      emailController.text =
+          Supabase.instance.client.auth.currentUser?.email ?? '';
+      message =
+          'Your account exists, but your profile is incomplete. Please fill in your details and enter your existing password to continue.';
     } else if (widget.linkError != null) {
       message = widget.linkError!;
     }
@@ -67,7 +69,6 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   submit() async {
-    // Dynamically validate the form
     dynamic formState = _formKey.currentState;
     if (formState != null && !formState.validate()) return;
 
@@ -80,6 +81,10 @@ class _AuthScreenState extends State<AuthScreen> {
       if (isSignup) {
         if (!acceptedDeclaration) {
           throw Exception('Please accept the student declaration.');
+        }
+        final pwError = PasswordRules.validate(passwordController.text);
+        if (pwError != null) {
+          throw Exception(pwError);
         }
         if (passwordController.text != confirmController.text) {
           throw Exception('Passwords do not match.');
@@ -94,11 +99,15 @@ class _AuthScreenState extends State<AuthScreen> {
           studentCategory: category.value,
         );
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(widget.completeProfile
-              ? 'Profile saved successfully!'
-              : 'Account ready! You are now signed in.'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.completeProfile
+                  ? 'Profile saved successfully!'
+                  : 'Account ready! You are now signed in.',
+            ),
+          ),
+        );
       } else {
         await _authService.signIn(
           email: emailController.text.trim(),
@@ -106,7 +115,6 @@ class _AuthScreenState extends State<AuthScreen> {
         );
       }
     } catch (e) {
-      // Log before the mounted check: the screen may already be closed.
       debugPrint(
         '${isSignup ? 'Sign-up' : 'Sign-in'} failed: ${AuthService.logSummary(e)}',
       );
@@ -133,7 +141,10 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Card(
               color: Colors.white,
               elevation: 2,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: const BorderSide(color: Color(0xFFE9EFEA))),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+                side: const BorderSide(color: Color(0xFFE9EFEA)),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(28),
                 child: Form(
@@ -145,33 +156,72 @@ class _AuthScreenState extends State<AuthScreen> {
                         child: Container(
                           width: 58,
                           height: 58,
-                          decoration: BoxDecoration(color: const Color(0xFFE8F6C8), borderRadius: BorderRadius.circular(16)),
-                          child: Icon(Icons.sports_tennis, size: 32, color: primaryGreen),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE8F6C8),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(
+                            Icons.sports_tennis,
+                            size: 32,
+                            color: primaryGreen,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),
-                      Text('KRP PLAY', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: primaryGreen, letterSpacing: 0.5)),
-                      const Text('SPORTS HUB · UTM', textAlign: TextAlign.center, style: TextStyle(letterSpacing: 2.5, fontSize: 10, fontWeight: FontWeight.w600, color: Colors.grey)),
+                      Text(
+                        'KRP PLAY',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.bold,
+                          color: primaryGreen,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const Text(
+                        'SPORTS HUB · UTM',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          letterSpacing: 2.5,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey,
+                        ),
+                      ),
                       const SizedBox(height: 28),
-                      Text(isSignup ? 'Create your account' : 'Welcome back', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                      Text(
+                        isSignup ? 'Create your account' : 'Welcome back',
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                       const SizedBox(height: 6),
-                      Text(isSignup ? 'Register to book KRP sports facilities.' : 'Sign in to continue to KRP PLAY.', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                      Text(
+                        isSignup
+                            ? 'Register to book KRP sports facilities.'
+                            : 'Sign in to continue to KRP PLAY.',
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 13,
+                        ),
+                      ),
                       const SizedBox(height: 24),
-                      
+
                       if (isSignup) ...[
                         _field(nameController, 'Full name', Icons.person_outline),
                         _field(contactController, 'Contact number', Icons.phone_outlined),
                         _field(matricController, 'Matric number', Icons.badge_outlined),
                         const SizedBox(height: 12),
-                        // SCRUM-38: options come from StudentCategory, so the
-                        // dropdown can only hold a stored value it knows.
                         DropdownButtonFormField<StudentCategory>(
                           isExpanded: true,
                           initialValue: category,
                           decoration: InputDecoration(
                             labelText: 'Student category',
                             prefixIcon: Icon(Icons.school_outlined, color: primaryGreen),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                           items: [
                             for (final c in StudentCategory.values)
@@ -183,17 +233,23 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                         const SizedBox(height: 16),
                       ],
-                      
+
                       _field(emailController, 'Email address', Icons.email_outlined, email: true),
                       _field(passwordController, 'Password', Icons.lock_outline, obscure: !showPassword),
-                      
+
                       if (isSignup) ...[
+                        PasswordChecklist(password: passwordController.text),
                         _field(confirmController, 'Confirm password', Icons.lock_outline, obscure: true),
                         CheckboxListTile(
                           contentPadding: EdgeInsets.zero,
                           value: acceptedDeclaration,
-                          onChanged: (value) => setState(() => acceptedDeclaration = value ?? false),
-                          title: const Text('I confirm my information is accurate. Management may verify my eligibility.', style: TextStyle(fontSize: 12)),
+                          onChanged: (value) => setState(
+                            () => acceptedDeclaration = value ?? false,
+                          ),
+                          title: const Text(
+                            'I confirm my information is accurate. Management may verify my eligibility.',
+                            style: TextStyle(fontSize: 12),
+                          ),
                           controlAffinity: ListTileControlAffinity.leading,
                         ),
                       ],
@@ -209,30 +265,59 @@ class _AuthScreenState extends State<AuthScreen> {
                                       _authService,
                                       emailController.text,
                                     ),
-                              child: Text('Forgot password?', style: TextStyle(color: primaryGreen)),
+                              child: Text(
+                                'Forgot password?',
+                                style: TextStyle(color: primaryGreen),
+                              ),
                             ),
                             TextButton(
-                              onPressed: () => setState(() => showPassword = !showPassword),
-                              child: Text(showPassword ? 'Hide password' : 'Show password', style: TextStyle(color: primaryGreen)),
+                              onPressed: () =>
+                                  setState(() => showPassword = !showPassword),
+                              child: Text(
+                                showPassword ? 'Hide password' : 'Show password',
+                                style: TextStyle(color: primaryGreen),
+                              ),
                             ),
                           ],
                         ),
                       if (message.isNotEmpty) ...[
                         const SizedBox(height: 8),
-                        Text(message, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                        Text(
+                          message,
+                          style: const TextStyle(color: Colors.red, fontSize: 13),
+                        ),
                       ],
                       const SizedBox(height: 18),
-                      
+
                       FilledButton(
                         style: FilledButton.styleFrom(
                           backgroundColor: primaryGreen,
                           minimumSize: const Size.fromHeight(52),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                         onPressed: isLoading ? null : () => submit(),
-                        child: isLoading 
-                            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                            : Text(widget.completeProfile && isSignup ? 'Save profile' : isSignup ? 'Create account' : 'Sign in', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        child: isLoading
+                            ? const SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Text(
+                                widget.completeProfile && isSignup
+                                    ? 'Save profile'
+                                    : isSignup
+                                    ? 'Create account'
+                                    : 'Sign in',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                       ),
                       const SizedBox(height: 16),
                       TextButton(
@@ -240,7 +325,12 @@ class _AuthScreenState extends State<AuthScreen> {
                           isSignup = !isSignup;
                           message = '';
                         }),
-                        child: Text(isSignup ? 'Already have an account? Sign in' : 'New user? Create an account', style: TextStyle(color: primaryGreen)),
+                        child: Text(
+                          isSignup
+                              ? 'Already have an account? Sign in'
+                              : 'New user? Create an account',
+                          style: TextStyle(color: primaryGreen),
+                        ),
                       ),
                     ],
                   ),
@@ -253,14 +343,23 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  Widget _field(TextEditingController controller, String label, IconData icon, {bool email = false, bool obscure = false}) {
-    final isLast = controller == (isSignup ? confirmController : passwordController);
+  Widget _field(
+    TextEditingController controller,
+    String label,
+    IconData icon, {
+    bool email = false,
+    bool obscure = false,
+  }) {
+    final isLast =
+        controller == (isSignup ? confirmController : passwordController);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: TextFormField(
         controller: controller,
         obscureText: obscure,
-        // Enter moves to the next box; on the last box it logs in / signs up.
+        onChanged: controller == passwordController && isSignup
+            ? (_) => setState(() {})
+            : null,
         textInputAction: isLast ? TextInputAction.done : TextInputAction.next,
         onFieldSubmitted: isLast && !isLoading ? (_) => submit() : null,
         keyboardType: email ? TextInputType.emailAddress : TextInputType.text,
@@ -268,12 +367,26 @@ class _AuthScreenState extends State<AuthScreen> {
           labelText: label,
           prefixIcon: Icon(icon, color: primaryGreen),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: primaryGreen, width: 2)),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: primaryGreen, width: 2),
+          ),
         ),
         validator: (value) {
-          if (value == null || value.trim().isEmpty) return 'Please enter $label';
-          if (email && !value.contains('@')) return 'Please enter a valid email';
-          if (label.contains('Password') && value.length < 6) return 'Use at least 6 characters';
+          if (value == null || value.trim().isEmpty) {
+            return 'Please enter $label';
+          }
+          if (email && !value.contains('@')) {
+            return 'Please enter a valid email';
+          }
+          if (isSignup && controller == passwordController) {
+            return PasswordRules.validate(value);
+          }
+          if (isSignup &&
+              controller == confirmController &&
+              value != passwordController.text) {
+            return 'Passwords do not match';
+          }
           return null;
         },
       ),

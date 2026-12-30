@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../widgets/password_rules.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
   const ResetPasswordScreen({
@@ -35,6 +36,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   Future<void> _save() async {
+    final pwError = PasswordRules.validate(_password.text);
+    if (pwError != null) {
+      setState(() => _error = pwError);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = '';
@@ -97,9 +103,12 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     key: const Key('new-password'),
                     controller: _password,
                     obscureText: !_show,
+                    onChanged: (_) => setState(() {}),
                     decoration: _box('New password'),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 8),
+                  PasswordChecklist(password: _password.text),
+                  const SizedBox(height: 6),
                   TextField(
                     key: const Key('confirm-password'),
                     controller: _confirm,
