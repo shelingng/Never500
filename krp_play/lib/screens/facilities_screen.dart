@@ -184,8 +184,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
   String selectedSport = 'Badminton';
   String selectedCourt = 'Court 01';
 
-  // Earliest bookable day is tomorrow.
-  DateTime selectedDate = BookingWindow.first(DateTime.now());
+  // Earliest bookable day is today.
+  DateTime selectedDate = DateUtils.dateOnly(DateTime.now());
   String selectedStartTime = '9:00 PM';
   int selectedDurationHours = 1;
   final List<Booking> cartItems = [];
@@ -267,8 +267,9 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
     if (_hoursLoadFailed) {
       return 'Operating hours could not be loaded. Please retry.';
     }
-    if (!BookingWindow.allows(selectedDate, DateTime.now())) {
-      return BookingWindow.help;
+    final today = DateUtils.dateOnly(DateTime.now());
+    if (DateUtils.dateOnly(selectedDate).isBefore(today)) {
+      return 'Please select today or a future date.';
     }
     return SessionSelection.error(
       allowedStarts: SessionSelection.startsForDate(
@@ -2669,11 +2670,11 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
 
   void _showDatePickerDialog() async {
     final now = DateTime.now();
-    final firstDate = BookingWindow.first(now); // tomorrow
+    final firstDate = DateUtils.dateOnly(now); // today
     final lastDate = BookingWindow.last(now);
     final picked = await showDatePicker(
       context: context,
-      initialDate: BookingWindow.clamp(selectedDate, now),
+      initialDate: selectedDate.isBefore(firstDate) ? firstDate : selectedDate,
       firstDate: firstDate,
       lastDate: lastDate,
       builder: (context, child) => Theme(
