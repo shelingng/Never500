@@ -172,3 +172,32 @@ Deno.test("payment redirect uses the app result path and ignores HitPay status",
     null,
   );
 });
+
+Deno.test("payment redirect accepts only the exact configured PWA preview origin", () => {
+  const preview = "https://krp-play--mobile-pwa-example.web.app";
+  const configured = "https://krp.example.com";
+  const target = "/payment-result?bookingId=" + bookingId;
+  assertEquals(paymentRedirectUrl({
+    bookingId, returnOrigin: preview, configured, preview,
+  }), preview + target);
+  assertEquals(paymentRedirectUrl({
+    bookingId, returnOrigin: preview, configured: undefined, preview,
+  }), preview + target);
+  for (const invalid of [
+    preview + ".evil.example",
+    preview + ":444",
+    preview + "/unexpected",
+    "https://another-preview.web.app",
+    "http://krp-play--mobile-pwa-example.web.app",
+  ]) {
+    assertEquals(paymentRedirectUrl({
+      bookingId, returnOrigin: invalid, configured, preview,
+    }), configured + target);
+  }
+  assertEquals(paymentRedirectUrl({
+    bookingId, returnOrigin: configured, configured, preview,
+  }), configured + target);
+  assertEquals(paymentRedirectUrl({
+    bookingId, returnOrigin: undefined, configured, preview,
+  }), configured + target);
+});
