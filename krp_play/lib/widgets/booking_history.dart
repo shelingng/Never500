@@ -424,6 +424,25 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
         ? facilities.first
         : '${facilities.length} facilities';
     final firstDate = order.sessions.isEmpty ? null : order.sessions.first.date;
+    // Reserve horizontal space for the title on phones. Keep the full status
+    // readable on a separate line rather than clipping or truncating it.
+    final compact = MediaQuery.sizeOf(context).width < 480;
+    Widget statusBadge() => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: badgeBg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        order.statusLabelAt(now),
+        textAlign: TextAlign.end,
+        style: TextStyle(
+          color: badgeFg,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -471,6 +490,7 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
+                          flex: compact ? 5 : 3,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -514,40 +534,36 @@ class BookingHistoryViewState extends State<BookingHistoryView> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              formatRinggit(order.total),
-                              style: const TextStyle(
-                                color: _green,
-                                fontSize: 17,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: badgeBg,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                order.statusLabelAt(now),
-                                style: TextStyle(
-                                  color: badgeFg,
-                                  fontSize: 11,
+                        Expanded(
+                          flex: compact ? 3 : 2,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                formatRinggit(order.total),
+                                textAlign: TextAlign.end,
+                                style: const TextStyle(
+                                  color: _green,
+                                  fontSize: 17,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
-                            ),
-                          ],
+                              if (!compact) ...[
+                                const SizedBox(height: 6),
+                                statusBadge(),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
+                    if (compact) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: statusBadge(),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     // Sessions.
                     for (final session in order.sessions)
