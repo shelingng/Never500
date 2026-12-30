@@ -28,7 +28,8 @@ class AdminOverviewTab extends StatefulWidget {
   State<AdminOverviewTab> createState() => _AdminOverviewTabState();
 }
 
-class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBindingObserver {
+class _AdminOverviewTabState extends State<AdminOverviewTab>
+    with WidgetsBindingObserver {
   bool _visible = false;
   bool _foreground = true;
   bool get _active => mounted && _visible && _foreground;
@@ -53,8 +54,8 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
 
   RealtimeChannel? _bookingSubscription;
 
-  List<Map> _recentReservations = [];
-  List<Map> _dashboardBookingRows = [];
+  List _recentReservations = [];
+  List _dashboardBookingRows = [];
 
   Map<String, Map<String, String>> _dashboardStats = {
     'Daily': {
@@ -85,7 +86,8 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final state = WidgetsBinding.instance.lifecycleState;
-    _foreground = state == null || state == AppLifecycleState.resumed ||
+    _foreground = state == null ||
+        state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     _setupRealtime();
   }
@@ -120,8 +122,6 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
 
   void _setupRealtime() {
     var channel = supabase.channel('admin-overview');
-    // Only these two tables currently publish events. Report alerts also
-    // trigger a refresh. Polling covers payment-only and refund-only changes.
     for (final table in ['bookings', 'admin19_alerts']) {
       channel = channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
@@ -149,7 +149,7 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
     super.dispose();
   }
 
-  Future<List<Map>> _readRows(String table, String fields) async {
+  Future<List> _readRows(String table, String fields) async {
     const size = 250;
     final rows = <Object, Map>{};
     for (var offset = 0; mounted; offset += size) {
@@ -177,13 +177,15 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
     _reading = true;
     try {
       final data = await Future.wait([
-        _readRows('bookings',
-            'id, booking_reference, facility_name, booking_date, start_time, '
-            'created_at, status, total_amount, is_demo, checkout_payload, '
-            'booking_items(status, time_slots(slot_date)), '
-            'profiles!booking_user_id_fkey(full_name, matric_number), '
-            'payments(status, amount, currency, paid_at, payment_gateway, '
-            'transaction_reference, hitpay_payment_request_id)'),
+        _readRows(
+          'bookings',
+          'id, booking_reference, facility_name, booking_date, start_time, '
+          'created_at, status, total_amount, is_demo, checkout_payload, '
+          'booking_items(status, time_slots(slot_date)), '
+          'profiles!booking_user_id_fkey(full_name, matric_number), '
+          'payments(status, amount, currency, paid_at, payment_gateway, '
+          'transaction_reference, hitpay_payment_request_id)',
+        ),
         _readRows('reports', 'id, status'),
         _readRows('refunds', 'id'),
       ]);
@@ -192,12 +194,15 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
       final reports = data[1];
       final failedRows = data[2];
       final now = DateTime.now();
-      // Fetches complete together. Never publish a partially loaded dashboard.
       final snapshot = jsonEncode([malaysiaDay(now).toIso8601String(), ...data]);
       if (snapshot == _snapshot && _refreshError == null) return;
       allBookings.sort((a, b) {
-        final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '') ?? DateTime(2000);
-        final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '') ?? DateTime(2000);
+        final dateA =
+            DateTime.tryParse(a['created_at']?.toString() ?? '') ??
+            DateTime(2000);
+        final dateB =
+            DateTime.tryParse(b['created_at']?.toString() ?? '') ??
+            DateTime(2000);
         return dateB.compareTo(dateA);
       });
       final stats = overviewStats(
@@ -213,15 +218,17 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
         _hasSnapshot = true;
         _snapshot = snapshot;
         _statsAt = now;
-        _recentReservations = allBookings.where(overviewActive).take(4).toList();
+        _recentReservations = allBookings.where((b) => overviewActive(b)).take(4).toList();
         _dashboardBookingRows = allBookings;
         _dashboardStats = stats;
       });
     } catch (e) {
       debugPrint('Dashboard Error: $e');
       if (mounted && _refreshError == null) {
-        setState(() => _refreshError =
-            'Showing the last saved totals. Pull down to retry.');
+        setState(
+          () => _refreshError =
+              'Showing the last saved totals. Pull down to retry.',
+        );
       }
     } finally {
       _reading = false;
@@ -261,305 +268,314 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
       );
     }
     final currentStats = _dashboardStats[_selectedView]!;
-    final window = _selectedView == 'Daily'
-        ? 'Today'
-        : _selectedView == 'Weekly' ? 'Last 7 days' : 'Last 30 days';
+    final window = overviewPeriodLabel(_statsAt, _selectedView);
 
     return PullToRefresh(
       onRefresh: _fetchOverviewData,
       child: SingleChildScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '— ${malaysiaDay(_statsAt).toString().split(' ')[0]}',
-                    style: const TextStyle(
-                      color: Color(0xFF173F32),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      letterSpacing: 1,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Admin Dashboard',
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0D211A),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '$window · Malaysia time (UTC+8)',
-            style: const TextStyle(color: Color(0xFF52655C), fontSize: 14),
-          ),
-          if (_refreshError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(_refreshError!, style: const TextStyle(color: Colors.red)),
-            ),
-          const SizedBox(height: 32),
-
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isMobile = constraints.maxWidth < 500;
-              return Flex(
-                direction: isMobile ? Axis.vertical : Axis.horizontal,
-                children: [
-                  Container(
-                    width: isMobile ? double.infinity : 200,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade300),
-                      borderRadius: BorderRadius.circular(8),
-                      color: Colors.white,
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _selectedView,
-                        isExpanded: true,
-                        items: ['Daily', 'Weekly', 'Monthly']
-                            .map(
-                              (e) => DropdownMenuItem(value: e, child: Text(e)),
-                            )
-                            .toList(),
-                        onChanged: (val) =>
-                            setState(() => _selectedView = val!),
-                      ),
-                    ),
-                  ),
-                  SizedBox(height: isMobile ? 12 : 0, width: isMobile ? 0 : 16),
-                  SizedBox(
-                    width: isMobile ? double.infinity : null,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF173F32),
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 18,
-                          horizontal: 24,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: _showManualBookingModal,
-                      icon: const Icon(Icons.add, color: Colors.white),
-                      label: const Text(
-                        'Add manual booking',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 24),
-
-          LayoutBuilder(
-            builder: (context, constraints) {
-              int columns = constraints.maxWidth > 800
-                  ? 3
-                  : (constraints.maxWidth > 500 ? 2 : 1);
-              double width =
-                  (constraints.maxWidth - ((columns - 1) * 16)) / columns;
-
-              return Wrap(
-                spacing: 16,
-                runSpacing: 16,
-                children: [
-                  _buildStatCard(
-                    width,
-                    Icons.calendar_today,
-                    const Color(0xFFE8F5E9),
-                    '$_selectedView BOOKINGS'.toUpperCase(),
-                    currentStats['bookings']!,
-                    'Orders with sessions in period',
-                  ),
-                  _buildStatCard(
-                    width,
-                    Icons.money,
-                    const Color(0xFFE3F2FD),
-                    '$_selectedView REVENUE'.toUpperCase(),
-                    currentStats['revenue']!,
-                    'MYR payments before refunds',
-                  ),
-                  _buildStatCard(
-                    width,
-                    Icons.people_outline,
-                    const Color(0xFFF3E5F5),
-                    'ACTIVE RESERVATIONS',
-                    currentStats['active']!,
-                    'Confirmed orders with active sessions in period',
-                  ),
-                  _buildStatCard(
-                    width,
-                    Icons.info_outline,
-                    const Color(0xFFFFF3E0),
-                    'PENDING USER REPORTS',
-                    currentStats['reports']!,
-                    currentStats['reports'] == '0'
-                        ? 'Inbox clear'
-                        : 'All dates',
-                  ),
-                  _buildStatCard(
-                    width,
-                    Icons.schedule,
-                    const Color(0xFFFFF3E0),
-                    'FAILED REFUNDS',
-                    currentStats['failed']!,
-                    currentStats['failed'] == '0'
-                        ? 'No failures'
-                        : 'All dates',
-                  ),
-                ],
-              );
-            },
-          ),
-
-          const SizedBox(height: 32),
-
-          const Text(
-            '— LIVE UPDATES',
-            style: TextStyle(
-              color: Color(0xFF173F32),
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
-              letterSpacing: 1,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Recent reservations',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
-              ),
-              TextButton(
-                onPressed: widget.onViewAllBookings,
-                child: const Row(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'View all',
-                      style: TextStyle(
+                      '— ${malaysiaDay(_statsAt).toString().split(' ')[0]}',
+                      style: const TextStyle(
                         color: Color(0xFF173F32),
                         fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        letterSpacing: 1,
                       ),
                     ),
-                    Icon(
-                      Icons.arrow_forward,
-                      color: Color(0xFF173F32),
-                      size: 16,
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Admin Dashboard',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0D211A),
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.grey.shade200),
+              ],
             ),
-            child: _recentReservations.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(
-                      child: Text('No bookings found in database.'),
+            const SizedBox(height: 8),
+            Text(
+              '$window · Malaysia time (UTC+8)',
+              style: const TextStyle(color: Color(0xFF52655C), fontSize: 14),
+            ),
+            if (_refreshError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  _refreshError!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ),
+            const SizedBox(height: 32),
+
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isMobile = constraints.maxWidth < 500;
+                return Flex(
+                  direction: isMobile ? Axis.vertical : Axis.horizontal,
+                  children: [
+                    Container(
+                      width: isMobile ? double.infinity : 200,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey.shade300),
+                        borderRadius: BorderRadius.circular(8),
+                        color: Colors.white,
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _selectedView,
+                          isExpanded: true,
+                          items: ['Daily', 'Weekly', 'Monthly']
+                              .map(
+                                (e) =>
+                                    DropdownMenuItem(value: e, child: Text(e)),
+                              )
+                              .toList(),
+                          onChanged: (val) =>
+                              setState(() => _selectedView = val!),
+                        ),
+                      ),
                     ),
-                  )
-                : Column(
-                    children: _recentReservations.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final b = entry.value;
-                      final profile = b['profiles'] ?? {};
-
-                      final String rawId = b['id'].toString();
-                      final String shortId = rawId.length > 8
-                          ? rawId.substring(0, 8).toUpperCase()
-                          : rawId.toUpperCase();
-
-                      final rawPayload = b['checkout_payload'];
-                      Map<String, dynamic>? firstCartItem;
-
-                      if (rawPayload is List &&
-                          rawPayload.isNotEmpty &&
-                          rawPayload.first is Map) {
-                        firstCartItem = Map<String, dynamic>.from(
-                          rawPayload.first as Map,
-                        );
-                      }
-
-                      final String facility =
-                          b['facility_name'] ??
-                          firstCartItem?['facility_name'] ??
-                          'Facility Not Set';
-                      final sessionDays = overviewSessionDays(b);
-                       final String bDate = sessionDays.isEmpty
-                           ? 'Unavailable'
-                           : sessionDays.map((day) =>
-                               day.toIso8601String().split('T').first).join(', ');
-
-                      String bTime = b['start_time'] ?? 'No Time';
-                      if (b['start_time'] == null &&
-                          firstCartItem?['start_times'] is List &&
-                          (firstCartItem!['start_times'] as List).isNotEmpty) {
-                        bTime = (firstCartItem['start_times'] as List).first
-                            .toString();
-                      }
-
-                      final String displayName =
-                          (firstCartItem?['student_name'] ??
-                                  profile['full_name'] ??
-                                  'Unknown User')
-                              .toString();
-                      final String displayMatric =
-                          (firstCartItem?['matric_number'] ??
-                                  profile['matric_number'] ??
-                                  'N/A')
-                              .toString();
-
-                      return Column(
-                        children: [
-                          RecentReservationRow(
-                            reference:
-                                (b['booking_reference'] ?? '#KRP-$shortId')
-                                    .toString(),
-                            name: displayName,
-                            matric: displayMatric,
-                            facility: facility,
-                            date: '$bDate\n$bTime',
+                    SizedBox(
+                      height: isMobile ? 12 : 0,
+                      width: isMobile ? 0 : 16,
+                    ),
+                    SizedBox(
+                      width: isMobile ? double.infinity : null,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF173F32),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 18,
+                            horizontal: 24,
                           ),
-                          if (index != _recentReservations.length - 1)
-                            const Divider(height: 1),
-                        ],
-                      );
-                    }).toList(),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        onPressed: _showManualBookingModal,
+                        icon: const Icon(Icons.add, color: Colors.white),
+                        label: const Text(
+                          'Add manual booking',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 24),
+
+            LayoutBuilder(
+              builder: (context, constraints) {
+                int columns = constraints.maxWidth > 800
+                    ? 3
+                    : (constraints.maxWidth > 500 ? 2 : 1);
+                double width =
+                    (constraints.maxWidth - ((columns - 1) * 16)) / columns;
+
+                return Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  children: [
+                    _buildStatCard(
+                      width,
+                      Icons.calendar_today,
+                      const Color(0xFFE8F5E9),
+                      '$_selectedView BOOKINGS'.toUpperCase(),
+                      currentStats['bookings']!,
+                      'Total bookings in period',
+                    ),
+                    _buildStatCard(
+                      width,
+                      Icons.money,
+                      const Color(0xFFE3F2FD),
+                      '$_selectedView REVENUE'.toUpperCase(),
+                      currentStats['revenue']!,
+                      'MYR payments before refunds',
+                    ),
+                    _buildStatCard(
+                      width,
+                      Icons.people_outline,
+                      const Color(0xFFF3E5F5),
+                      'ACTIVE RESERVATIONS',
+                      currentStats['active']!,
+                      'Confirmed orders with active sessions in period',
+                    ),
+                    _buildStatCard(
+                      width,
+                      Icons.info_outline,
+                      const Color(0xFFFFF3E0),
+                      'PENDING USER REPORTS',
+                      currentStats['reports']!,
+                      currentStats['reports'] == '0'
+                          ? 'Inbox clear'
+                          : 'All dates',
+                    ),
+                    _buildStatCard(
+                      width,
+                      Icons.schedule,
+                      const Color(0xFFFFF3E0),
+                      'FAILED REFUNDS',
+                      currentStats['failed']!,
+                      currentStats['failed'] == '0'
+                          ? 'No failures'
+                          : 'All dates',
+                    ),
+                  ],
+                );
+              },
+            ),
+
+            const SizedBox(height: 32),
+
+            const Text(
+              '— LIVE UPDATES',
+              style: TextStyle(
+                color: Color(0xFF173F32),
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                letterSpacing: 1,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Recent reservations',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+                ),
+                TextButton(
+                  onPressed: widget.onViewAllBookings,
+                  child: const Row(
+                    children: [
+                      Text(
+                        'View all',
+                        style: TextStyle(
+                          color: Color(0xFF173F32),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Icon(
+                        Icons.arrow_forward,
+                        color: Color(0xFF173F32),
+                        size: 16,
+                      ),
+                    ],
                   ),
-          ),
-        ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: _recentReservations.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: Text('No bookings found in database.'),
+                      ),
+                    )
+                  : Column(
+                      children: _recentReservations.asMap().entries.map((entry) {
+                        final index = entry.key;
+                        final b = entry.value;
+                        final profile = b['profiles'] ?? {};
+
+                        final String rawId = b['id'].toString();
+                        final String shortId = rawId.length > 8
+                            ? rawId.substring(0, 8).toUpperCase()
+                            : rawId.toUpperCase();
+
+                        final rawPayload = b['checkout_payload'];
+                        Map<String, dynamic>? firstCartItem;
+
+                        if (rawPayload is List &&
+                            rawPayload.isNotEmpty &&
+                            rawPayload.first is Map) {
+                          firstCartItem = Map<String, dynamic>.from(
+                            rawPayload.first as Map,
+                          );
+                        }
+
+                        final String facility =
+                            b['facility_name'] ??
+                            firstCartItem?['facility_name'] ??
+                            'Facility Not Set';
+                        final sessionDays = overviewSessionDays(b);
+                        final String bDate = sessionDays.isEmpty
+                            ? 'Unavailable'
+                            : sessionDays
+                                  .map(
+                                    (day) =>
+                                        day.toIso8601String().split('T').first,
+                                  )
+                                  .join(', ');
+
+                        String bTime = b['start_time'] ?? 'No Time';
+                        if (b['start_time'] == null &&
+                            firstCartItem?['start_times'] is List &&
+                            (firstCartItem!['start_times'] as List).isNotEmpty) {
+                          bTime = (firstCartItem['start_times'] as List).first
+                              .toString();
+                        }
+
+                        final String displayName =
+                            (firstCartItem?['student_name'] ??
+                                    profile['full_name'] ??
+                                    'Unknown User')
+                                .toString();
+                        final String displayMatric =
+                            (firstCartItem?['matric_number'] ??
+                                    profile['matric_number'] ??
+                                    'N/A')
+                                .toString();
+
+                        return Column(
+                          children: [
+                            RecentReservationRow(
+                              reference:
+                                  (b['booking_reference'] ?? '#KRP-$shortId')
+                                      .toString(),
+                              name: displayName,
+                              matric: displayMatric,
+                              facility: facility,
+                              date: '$bDate\n$bTime',
+                            ),
+                            if (index != _recentReservations.length - 1)
+                              const Divider(height: 1),
+                          ],
+                        );
+                      }).toList(),
+                    ),
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -603,13 +619,18 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
     }
     final metric = title.contains('REVENUE')
         ? 'revenue'
-        : title.contains('ACTIVE') ? 'active' : 'bookings';
+        : title.contains('ACTIVE')
+        ? 'active'
+        : 'bookings';
     final missing = overviewMissingCurrency(
-      _dashboardBookingRows, _selectedView, _statsAt,
+      _dashboardBookingRows,
+      _selectedView,
+      _statsAt,
     );
     final showExclusions = metric == 'revenue' && missing.isNotEmpty;
-    final rows = _dashboardBookingRows.where((raw) =>
-        overviewMatches(raw, metric, _selectedView, _statsAt)).toList();
+    final rows = _dashboardBookingRows
+        .where((raw) => overviewMatches(raw, metric, _selectedView, _statsAt))
+        .toList();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -662,7 +683,9 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                   label: Text(
                                     '${missing.length} paid ${missing.length == 1 ? 'record' : 'records'} '
                                     'excluded · Currency unavailable',
-                                    style: const TextStyle(color: Color(0xFF315C4C)),
+                                    style: const TextStyle(
+                                      color: Color(0xFF315C4C),
+                                    ),
                                   ),
                                   onPressed: () => showModalBottomSheet<void>(
                                     context: ctx,
@@ -673,16 +696,26 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                         itemBuilder: (_, index) {
                                           if (index == 0) {
                                             return const ListTile(
-                                              title: Text('Missing payment currency'),
-                                              subtitle: Text('Each row is a payment record. A booking '
-                                                  'can appear more than once. Verify the currency '
-                                                  'before including any amount in MYR revenue.'),
+                                              title: Text(
+                                                'Missing payment currency',
+                                              ),
+                                              subtitle: Text(
+                                                'Each row is a payment record. A booking '
+                                                'can appear more than once. Verify the currency '
+                                                'before including any amount in MYR revenue.',
+                                              ),
                                             );
                                           }
                                           final item = missing[index - 1];
                                           return ListTile(
-                                            title: Text(shortBookingReference(item.reference)),
-                                            subtitle: Text('${item.gateway} · Paid ${item.date} MYT'),
+                                            title: Text(
+                                              shortBookingReference(
+                                                item.reference,
+                                              ),
+                                            ),
+                                            subtitle: Text(
+                                              '${item.gateway} · Paid ${item.date} MYT',
+                                            ),
                                           );
                                         },
                                       ),
@@ -692,7 +725,8 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                               );
                             }
                             final b = rows[index - (showExclusions ? 1 : 0)];
-                            final payment = metric == 'revenue' ? overviewPayment(b) : null;
+                            final payment =
+                                metric == 'revenue' ? overviewPayment(b) : null;
                             final profile = b['profiles'] is Map
                                 ? b['profiles'] as Map
                                 : <dynamic, dynamic>{};
@@ -733,7 +767,9 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                                   if (payment != null)
                                     Text(
                                       'Payment date · ${overviewDateLabel(payment['paid_at'])} MYT',
-                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   const SizedBox(height: 8),
                                   Wrap(
@@ -832,17 +868,20 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
                   child: FutureBuilder(
                     future: future,
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting)
+                      if (snapshot.connectionState == ConnectionState.waiting) {
                         return const Center(child: CircularProgressIndicator());
-                      if (snapshot.hasError)
+                      }
+                      if (snapshot.hasError) {
                         return const Center(
                           child: Text(
                             'Could not load failed refunds. Close and try again.',
                           ),
                         );
+                      }
                       final rows = snapshot.data as List? ?? [];
-                      if (rows.isEmpty)
+                      if (rows.isEmpty) {
                         return const Center(child: Text('No failed refunds.'));
+                      }
                       return ListView.separated(
                         itemCount: rows.length,
                         separatorBuilder: (_, __) => const Divider(),
@@ -896,11 +935,8 @@ class _AdminOverviewTabState extends State<AdminOverviewTab> with WidgetsBinding
       ),
     );
   }
-
 }
 
-/// One line of "Recent reservations". Both sides share the width, so long
-/// names and references never run off a phone screen.
 class RecentReservationRow extends StatelessWidget {
   final String reference;
   final String name;
@@ -990,7 +1026,6 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
   String? _selectedSlot;
   String? _matchedStudentLabel;
 
-  /// Only slots that are NOT booked or closed for the chosen facility + date.
   List<String> _openSlots = [];
 
   static const _facilities = [
@@ -1024,6 +1059,15 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
         parsed.weekday == DateTime.saturday ||
         parsed.weekday == DateTime.sunday;
     return isWeekend ? _weekendSlots : _weekdaySlots;
+  }
+
+  /// Returns true if the slot start time on [dateStr] has already passed.
+  bool _isPastSlotForDate(String dateStr, int hour) {
+    final parsed = DateTime.tryParse(dateStr);
+    if (parsed == null) return false;
+    final now = DateTime.now();
+    final slotStart = DateTime(parsed.year, parsed.month, parsed.day, hour);
+    return !slotStart.isAfter(now);
   }
 
   @override
@@ -1187,7 +1231,7 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
           return _matchesHour((row['start_time'] ?? '').toString(), hour);
         });
 
-        if (bookedInTable || bookedInRpc) {
+        if (bookedInTable || bookedInRpc || _isPastSlotForDate(dateStr, hour)) {
           blockedHours.add(hour);
         }
       }
@@ -1211,8 +1255,11 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
       debugPrint('Error checking slot availability: $e');
       if (mounted) {
         setState(() {
-          _openSlots = List<String>.from(_operatingSlots);
-          _selectedSlot ??= _openSlots.first;
+          _openSlots = _operatingSlots.where((slotLabel) {
+            final h = _parseHourFromSlotLabel(slotLabel);
+            return h != null && !_isPastSlotForDate(dateStr, h);
+          }).toList();
+          _selectedSlot = _openSlots.isNotEmpty ? _openSlots.first : null;
         });
       }
     } finally {
@@ -1248,7 +1295,6 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
   int get _calculatedPrice => _priceForCategory(_selectedCategory);
 
   int _priceForCategory(String categoryLabel) {
-    // SCRUM-38: only a recognised KRP category gets the KRP rate.
     final isKRP = StudentCategory.parse(categoryLabel) == StudentCategory.krp;
     if (_selectedFacility.contains('Badminton')) return isKRP ? 6 : 8;
     if (_selectedFacility.contains('Ping Pong')) return isKRP ? 4 : 6;
@@ -1260,12 +1306,13 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final initial = DateTime.tryParse(_dateController.text.trim()) ?? now;
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = DateTime.tryParse(_dateController.text.trim()) ?? today;
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial,
-      firstDate: DateTime(now.year, now.month, now.day),
-      lastDate: now.add(const Duration(days: 60)),
+      initialDate: initial.isBefore(today) ? today : initial,
+      firstDate: today, // Allows selecting today (Dec 30)
+      lastDate: today.add(const Duration(days: 60)),
       builder: (context, child) => Theme(
         data: Theme.of(context).copyWith(
           colorScheme: const ColorScheme.light(
@@ -1319,9 +1366,6 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
           ? identifier.toUpperCase()
           : (matchedProfile?['matric_number']?.toString() ?? 'N/A');
 
-      // SCRUM-38: a registered student is charged by the category stored in
-      // their profile, not by the dropdown, so the KRP discount cannot be
-      // given to a non-KRP student by mistake.
       final profileCategory = StudentCategory.parse(
         matchedProfile?['student_category'],
       );
@@ -1575,7 +1619,7 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
                         border: Border.all(color: Colors.red.shade200),
                       ),
                       child: const Text(
-                        'All time slots for this facility and date are already booked or closed.',
+                        'No remaining available time slots for this facility and date.',
                         style: TextStyle(color: Colors.red, fontSize: 13),
                       ),
                     )
@@ -1653,8 +1697,7 @@ class _ManualBookingSheetState extends State<_ManualBookingSheet> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    onPressed:
-                        (_isSubmitting ||
+                    onPressed: (_isSubmitting ||
                             _isCheckingSlots ||
                             _openSlots.isEmpty)
                         ? null

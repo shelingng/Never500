@@ -23,12 +23,58 @@ int? _cents(Object? value) {
   return (number * 100).round();
 }
 
+/// Returns the calendar range for Daily (today), Weekly (Sun-Sat), or Monthly (1st-end of month).
+({DateTime start, DateTime end}) overviewPeriodRange(
+  DateTime now,
+  String period,
+) {
+  final today = malaysiaDay(now);
+  if (period == 'Daily') {
+    return (start: today, end: today);
+  }
+  if (period == 'Weekly') {
+    // Dart weekday: Mon=1 .. Sat=6, Sun=7. Using % 7 makes Sunday=0.
+    final sunday = today.subtract(Duration(days: today.weekday % 7));
+    final saturday = sunday.add(const Duration(days: 6));
+    return (start: sunday, end: saturday);
+  }
+  final firstOfMonth = DateTime.utc(today.year, today.month, 1);
+  final lastOfMonth = DateTime.utc(today.year, today.month + 1, 0);
+  return (start: firstOfMonth, end: lastOfMonth);
+}
+
+/// Readable date range label for the Admin Dashboard subtitle.
+String overviewPeriodLabel(DateTime now, String period) {
+  final range = overviewPeriodRange(now, period);
+  String fmt(DateTime d) => '${d.day}/${d.month}/${d.year}';
+  if (period == 'Daily') {
+    return 'Today (${fmt(range.start)})';
+  }
+  if (period == 'Weekly') {
+    return '${fmt(range.start)} -${fmt(range.end)}';
+  }
+  const months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return '${months[range.start.month - 1]}${range.start.year}';
+}
+
 bool overviewInPeriod(Object? value, DateTime now, String period) {
   final date = _day(value);
   if (date == null) return false;
-  final diff = malaysiaDay(now).difference(date).inDays;
-  final days = period == 'Daily' ? 1 : period == 'Weekly' ? 7 : 30;
-  return diff >= 0 && diff < days;
+  final range = overviewPeriodRange(now, period);
+  return !date.isBefore(range.start) && !date.isAfter(range.end);
 }
 
 String overviewDateLabel(Object? value) {
@@ -42,22 +88,28 @@ List<DateTime> overviewSessionDays(Map row, {bool activeOnly = false}) {
   final items = row['booking_items'];
   final persisted = <({DateTime day, bool active})>[];
   if (items is List) {
-    for (final item in items.whereType<Map>()) {
+    for (final item in items.whereType()) {
       final slot = item['time_slots'];
       final day = _day(slot is Map ? slot['slot_date'] : null);
       if (day == null) continue;
-      persisted.add((day: day, active: ['confirmed', 'paid', 'booked']
-          .contains(_status(item['status'] ?? row['status']))));
+      persisted.add((
+        day: day,
+        active: ['confirmed', 'paid', 'booked']
+            .contains(_status(item['status'] ?? row['status'])),
+      ));
     }
   }
   final days = <DateTime>{};
   if (persisted.isNotEmpty) {
-    days.addAll(persisted.where((item) => !activeOnly || item.active)
-        .map((item) => item.day));
+    days.addAll(
+      persisted
+          .where((item) => !activeOnly || item.active)
+          .map((item) => item.day),
+    );
   } else {
     final payload = row['checkout_payload'];
     if (payload is List) {
-      for (final item in payload.whereType<Map>()) {
+      for (final item in payload.whereType()) {
         final day = _day(item['booking_date'] ?? item['date']);
         if (day != null) days.add(day);
       }
@@ -85,7 +137,7 @@ String overviewBookingLabel(Map row) {
 // Each row represents a payment attempt, not a unique reservation. Amounts
 // without an explicit currency are never added to the MYR total.
 List<({String reference, String gateway, String date})> overviewMissingCurrency(
-  Iterable<Map> bookings,
+  Iterable bookings,
   String period,
   DateTime now,
 ) {
@@ -93,12 +145,15 @@ List<({String reference, String gateway, String date})> overviewMissingCurrency(
   for (final row in bookings) {
     final payments = row['payments'];
     if (row['is_demo'] == true || payments is! List) continue;
-    for (final payment in payments.whereType<Map>()) {
+    for (final payment in payments.whereType()) {
       if (_status(payment['status']) != 'paid' ||
           (payment['currency'] ?? '').toString().trim().isNotEmpty ||
-          !overviewInPeriod(payment['paid_at'], now, period)) continue;
+          !overviewInPeriod(payment['paid_at'], now, period)) {
+        continue;
+      }
       result.add((
-        reference: (row['booking_reference'] ?? row['id'] ?? 'Unknown').toString(),
+        reference: (row['booking_reference'] ?? row['id'] ?? 'Unknown')
+            .toString(),
         gateway: (payment['payment_gateway'] ?? 'Unknown').toString(),
         date: overviewDateLabel(payment['paid_at']),
       ));
@@ -122,11 +177,13 @@ Map? overviewPayment(Map row) {
   final total = _cents(row['total_amount']);
   final payments = row['payments'];
   if (total == null || total <= 0 || payments is! List) return null;
-  final matches = payments.whereType<Map>().where((p) {
+  final matches = payments.whereType().where((p) {
     if (_status(p['status']) != 'paid' ||
         _cents(p['amount']) != total ||
         _day(p['paid_at']) == null ||
-        (p['currency']?.toString().trim().toUpperCase() ?? '') != 'MYR') return false;
+        (p['currency']?.toString().trim().toUpperCase() ?? '') != 'MYR') {
+      return false;
+    }
     if (_status(p['payment_gateway']) == 'hitpay') {
       final request = p['hitpay_payment_request_id']?.toString().trim() ?? '';
       final charge = p['transaction_reference']?.toString().trim() ?? '';
@@ -134,8 +191,10 @@ Map? overviewPayment(Map row) {
     }
     return true; // Admin-recorded payments still require a paid record.
   }).toList();
-  matches.sort((a, b) => DateTime.parse(a['paid_at'].toString())
-      .compareTo(DateTime.parse(b['paid_at'].toString())));
+  matches.sort(
+    (a, b) => DateTime.parse(a['paid_at'].toString())
+        .compareTo(DateTime.parse(b['paid_at'].toString())),
+  );
   return matches.isEmpty ? null : matches.first;
 }
 
@@ -150,17 +209,24 @@ bool overviewMatches(Map row, String metric, String period, DateTime now) {
   final dates = overviewSessionDays(row, activeOnly: metric == 'active');
   if (dates.isNotEmpty) {
     // Count each order once per selected period, regardless of session count.
-    return dates.any((day) => overviewInPeriod(
-        day.toIso8601String().split('T').first, now, period));
+    return dates.any(
+      (day) => overviewInPeriod(
+        day.toIso8601String().split('T').first,
+        now,
+        period,
+      ),
+    );
   }
   // Do not count an order as active when all persisted sessions are cancelled.
   if (overviewSessionDays(row).isNotEmpty) return false;
   return overviewInPeriod(row['created_at'], now, period);
 }
 
-String overviewRevenue(Iterable<Map> rows) {
-  final cents = rows.fold<int>(0,
-      (sum, row) => sum + (_cents(overviewPayment(row)?['amount']) ?? 0));
+String overviewRevenue(Iterable rows) {
+  final cents = rows.fold<int>(
+    0,
+    (sum, row) => sum + (_cents(overviewPayment(row)?['amount']) ?? 0),
+  );
   return 'RM ${(cents / 100).toStringAsFixed(2)}';
 }
 
@@ -168,18 +234,26 @@ bool overviewPendingReport(Map row) =>
     ['submitted', 'under review'].contains(_status(row['status']));
 
 Map<String, Map<String, String>> overviewStats({
-  required List<Map> bookings,
-  required List<Map> reports,
+  required List bookings,
+  required List reports,
   required int failedRefunds,
   required DateTime now,
 }) {
-  final pending = reports.where(overviewPendingReport).length;
+  final pending = reports.where((r) => overviewPendingReport(r)).length;
   return {
     for (final period in ['Daily', 'Weekly', 'Monthly'])
       period: {
-        'bookings': bookings.where((b) => overviewMatches(b, 'bookings', period, now)).length.toString(),
-        'revenue': overviewRevenue(bookings.where((b) => overviewMatches(b, 'revenue', period, now))),
-        'active': bookings.where((b) => overviewMatches(b, 'active', period, now)).length.toString(),
+        'bookings': bookings
+            .where((b) => overviewMatches(b, 'bookings', period, now))
+            .length
+            .toString(),
+        'revenue': overviewRevenue(
+          bookings.where((b) => overviewMatches(b, 'revenue', period, now)),
+        ),
+        'active': bookings
+            .where((b) => overviewMatches(b, 'active', period, now))
+            .length
+            .toString(),
         'reports': pending.toString(),
         'failed': failedRefunds.toString(),
       },
