@@ -1,0 +1,16 @@
+{
+  "hosting": {
+    "site": "krp-play",
+    "public": "build/web",
+    "ignore": [
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

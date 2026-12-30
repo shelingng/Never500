@@ -2523,9 +2523,8 @@ class _FacilitiesScreenState extends State<FacilitiesScreen> {
         );
       }
       setState(() => _paymentUrl = url);
-      // On web HitPay opens in this tab, so go straight there: no extra
-      // "Proceed to Payment" press. The button stays as a fallback.
-      if (BookingService.opensCheckoutInCurrentTab) await _openPaymentPage();
+      // Keep the reserved checkout visible until the student explicitly chooses
+      // Proceed to Payment or Cancel booking, including on installed web apps.
     } on PostgrestException catch (e) {
       if (!mounted) return;
       final conflict =

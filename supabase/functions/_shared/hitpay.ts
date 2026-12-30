@@ -165,7 +165,7 @@ function configuredHttpsOrigin(configured: string | undefined): string | null {
   }
 }
 
-function returnOrigin(value: unknown, expectedHost: string | null): string | null {
+function returnOrigin(value: unknown, allowedOrigins: ReadonlySet<string>): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   let url: URL;
   try {
@@ -183,7 +183,7 @@ function returnOrigin(value: unknown, expectedHost: string | null): string | nul
   } else if (url.protocol !== "https:") {
     return null;
   }
-  if (!local && host !== expectedHost) return null;
+  if (!local && !allowedOrigins.has(url.origin)) return null;
   return url.origin;
 }
 
@@ -194,11 +194,16 @@ export function paymentRedirectUrl(input: {
   bookingId: string;
   returnOrigin: unknown;
   configured: string | undefined;
+  // Optional additional origin for the team's sandbox PWA preview.
+  preview?: string;
 }): string | null {
   if (!bookingIdPattern.test(input.bookingId)) return null;
   const configuredOrigin = configuredHttpsOrigin(input.configured);
-  const expectedHost = configuredOrigin ? new URL(configuredOrigin).hostname.toLowerCase() : null;
-  const clientOrigin = returnOrigin(input.returnOrigin, expectedHost);
+  const previewOrigin = configuredHttpsOrigin(input.preview);
+  const allowedOrigins = new Set<string>();
+  if (configuredOrigin) allowedOrigins.add(configuredOrigin);
+  if (previewOrigin) allowedOrigins.add(previewOrigin);
+  const clientOrigin = returnOrigin(input.returnOrigin, allowedOrigins);
   const origin = clientOrigin ?? configuredOrigin;
   if (!origin) return null;
   const url = new URL("/payment-result", origin);

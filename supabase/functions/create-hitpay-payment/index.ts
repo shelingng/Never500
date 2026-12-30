@@ -158,6 +158,7 @@ async function createRemoteCheckout(
     bookingId,
     returnOrigin,
     configured: Deno.env.get("HITPAY_REDIRECT_URL"),
+    preview: Deno.env.get("HITPAY_PWA_PREVIEW_ORIGIN"),
   });
   if (redirect) payload.redirect_url = redirect;
 
